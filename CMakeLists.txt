@@ -48,6 +48,10 @@ add_library(fireteam_core STATIC
   src/Vector3.cpp
   src/Entity.cpp
   src/Player.cpp
+  src/Bot.cpp
+  src/TeamLobby.cpp
+  src/TeamMatch.cpp
+  src/TeamSession.cpp
   src/Weapon.cpp
   src/Rifle.cpp
   src/NetworkProtocol.cpp

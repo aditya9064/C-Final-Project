@@ -1,28 +1,226 @@
 extends Node
 
 const EYE_HEIGHT := 1.63
+const CROUCH_EYE_HEIGHT := 0.92
+const CROUCH_HEIGHT := 1.1
 const SHOT_MASK := 3
+const GRENADE_FUSE := 3.0
+const GRENADE_RADIUS := 5.0
+const GRENADE_DAMAGE := 100
+const GRENADE_RANGE := 15.0
+const GRENADE_UP_SPEED := 7.0
 
-var session: FireteamSession
+var session
+var authoritative_session := false
+var grenades: Array[RigidBody3D] = []
+var grenade_times: Array[float] = []
+var remote_grenades: Array[MeshInstance3D] = []
+var remote_grenade_owners: Array[Vector2i] = []
+
+func _eye_height(player: Dictionary) -> float:
+	return CROUCH_EYE_HEIGHT if player.crouching else EYE_HEIGHT
 
 
-func setup(host_session: FireteamSession) -> void:
+func setup(host_session: Node3D) -> void:
 	session = host_session
+	authoritative_session = session.has_method("set_grenade_state")
+	for index in range(6 if session.get_state().get("team_mode", false) else 2):
+		grenades.append(null)
+		grenade_times.append(0.0)
+		remote_grenades.append(null)
+		remote_grenade_owners.append(Vector2i.ZERO)
 	session.shot_fired.connect(_on_shot_fired)
+	session.grenade_thrown.connect(_on_grenade_thrown)
+
+func _physics_process(delta: float) -> void:
+	if session == null:
+		return
+	var state: Dictionary = session.get_state()
+	if state.get("team_mode", false) and authoritative_session and state.host and state.phase == 1:
+		for bot in range(6):
+			for target in range(6):
+				if (bot < 3) == (target < 3):
+					continue
+				var visible := false
+				if state.players[bot].controller == 2 and state.players[bot].health > 0 and state.players[target].health > 0:
+					var origin: Vector3 = state.players[bot].position + Vector3.UP * _eye_height(state.players[bot])
+					var destination: Vector3 = state.players[target].position + Vector3.UP * _eye_height(state.players[target])
+					var query := PhysicsRayQueryParameters3D.create(origin, destination, 1)
+					visible = session.get_world_3d().direct_space_state.intersect_ray(query).is_empty()
+				session.set_bot_visibility(bot + 1, target + 1, visible)
+	if state.solo and state.phase == 1:
+		var origin: Vector3 = state.players[1].position + Vector3.UP * _eye_height(state.players[1])
+		var target: Vector3 = state.players[0].position + Vector3.UP * _eye_height(state.players[0])
+		var query := PhysicsRayQueryParameters3D.create(origin, target, 1)
+		var hit: Dictionary = session.get_world_3d().direct_space_state.intersect_ray(query)
+		session.set_bot_target_visible(hit.is_empty())
+	for index in range(grenades.size()):
+		if grenades[index] != null:
+			if not state.host or state.phase != 1 or not state.grenades[index].active:
+				grenades[index].queue_free()
+				grenades[index] = null
+			else:
+				grenade_times[index] -= delta
+				var position := grenades[index].global_position
+				if grenade_times[index] <= 0.0:
+					grenades[index].queue_free()
+					grenades[index] = null
+					if not session.set_grenade_state(index + 1, false, Vector3.ZERO):
+						return
+					_explode(position, index + 1)
+				elif not session.set_grenade_state(index + 1, true, position):
+					return
+		var show_remote: bool = (not authoritative_session or not state.host) \
+			and state.active and state.phase == 1 and state.grenades[index].active
+		if show_remote:
+			if remote_grenades[index] == null:
+				remote_grenades[index] = _grenade_mesh()
+				add_child(remote_grenades[index])
+			remote_grenades[index].global_position = state.grenades[index].position
+			remote_grenade_owners[index] = Vector2i(state.players[index].id,
+				state.players[index].get("controller", 0))
+		elif remote_grenades[index] != null:
+			var owner := Vector2i(state.players[index].id, state.players[index].get("controller", 0))
+			if state.active and state.phase == 1 and owner == remote_grenade_owners[index]:
+				_show_explosion(remote_grenades[index].global_position)
+			remote_grenades[index].queue_free()
+			remote_grenades[index] = null
+			remote_grenade_owners[index] = Vector2i.ZERO
+
+func _grenade_mesh() -> MeshInstance3D:
+	var mesh := SphereMesh.new()
+	mesh.radius = 0.12
+	mesh.height = 0.24
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(0.25, 0.3, 0.16)
+	var visual := MeshInstance3D.new()
+	visual.mesh = mesh
+	visual.material_override = material
+	return visual
+
+func _on_grenade_thrown(player_id: int, yaw: float, _pitch: float) -> void:
+	var state: Dictionary = session.get_state()
+	var index := player_id - 1
+	if not state.host or state.phase != 1:
+		push_error("Grenade requires an available authoritative player slot")
+		return
+	if grenades[index] != null:
+		return
+	var body := RigidBody3D.new()
+	body.collision_layer = 0
+	body.collision_mask = 1
+	var physics := PhysicsMaterial.new()
+	physics.bounce = 0.5
+	physics.friction = 0.5
+	body.physics_material_override = physics
+	var shape := SphereShape3D.new()
+	shape.radius = 0.12
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	body.add_child(collision)
+	body.add_child(_grenade_mesh())
+	add_child(body)
+	var eye_height := _eye_height(state.players[index])
+	body.global_position = state.players[index].position + Vector3.UP * eye_height
+	var flight_time := (GRENADE_UP_SPEED + sqrt(GRENADE_UP_SPEED ** 2 + 2.0 * 9.8 * eye_height)) / 9.8
+	body.linear_velocity = Vector3(sin(yaw) * GRENADE_RANGE / flight_time, GRENADE_UP_SPEED,
+		-cos(yaw) * GRENADE_RANGE / flight_time)
+	grenades[index] = body
+	grenade_times[index] = GRENADE_FUSE
+	if not session.set_grenade_state(player_id, true, body.global_position):
+		body.queue_free()
+		grenades[index] = null
+
+func _explode(center: Vector3, player_id: int = 1) -> void:
+	var state: Dictionary = session.get_state()
+	if not authoritative_session or not state.host or state.phase != 1:
+		return
+	_show_explosion(center)
+	var damage: Array = []
+	damage.resize(state.players.size())
+	damage.fill(0)
+	for index in range(state.players.size()):
+		if state.players[index].health <= 0:
+			continue
+		var feet: Vector3 = state.players[index].position
+		var height := CROUCH_HEIGHT if state.players[index].crouching else 1.8
+		var closest := Vector3(feet.x, clampf(center.y, feet.y, feet.y + height), feet.z)
+		var distance := center.distance_to(closest)
+		if distance > GRENADE_RADIUS:
+			continue
+		var world: PhysicsDirectSpaceState3D = session.get_world_3d().direct_space_state
+		var to_feet := PhysicsRayQueryParameters3D.create(center, feet + Vector3.UP * 0.05, 1)
+		var to_head := PhysicsRayQueryParameters3D.create(center, feet + Vector3.UP * height, 1)
+		if not world.intersect_ray(to_feet).is_empty() and not world.intersect_ray(to_head).is_empty():
+			continue
+		damage[index] = maxi(1, roundi(GRENADE_DAMAGE * (1.0 - distance / GRENADE_RADIUS)))
+	if damage.any(func(value): return value > 0):
+		var applied: bool
+		if state.get("team_mode", false):
+			applied = session.damage_blast(player_id, damage)
+		else:
+			applied = session.damage_blast(damage[0], damage[1], player_id)
+		if not applied:
+			push_error("Could not apply authoritative blast damage")
+
+func _show_explosion(center: Vector3) -> void:
+	var effect := Node3D.new()
+	effect.name = "GrenadeExplosion"
+	add_child(effect)
+	effect.global_position = center
+	var flash_material := StandardMaterial3D.new()
+	flash_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	flash_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	flash_material.albedo_color = Color(1.0, 0.56, 0.12, 0.85)
+	var sphere := SphereMesh.new()
+	sphere.radius = 0.5
+	sphere.height = 1.0
+	var flash := MeshInstance3D.new()
+	flash.mesh = sphere
+	flash.material_override = flash_material
+	flash.scale = Vector3.ONE * 0.4
+	effect.add_child(flash)
+	var ring_material := flash_material.duplicate() as StandardMaterial3D
+	ring_material.albedo_color = Color(1.0, 0.8, 0.28, 0.8)
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.42
+	torus.outer_radius = 0.5
+	var ring := MeshInstance3D.new()
+	ring.mesh = torus
+	ring.material_override = ring_material
+	ring.scale = Vector3.ONE * 0.5
+	effect.add_child(ring)
+	var tween := create_tween().set_parallel(true)
+	tween.tween_property(flash, "scale", Vector3.ONE * 2.8, 0.45)
+	tween.tween_property(flash_material, "albedo_color:a", 0.0, 0.45)
+	tween.tween_property(ring, "scale", Vector3.ONE * 5.0, 0.65)
+	tween.tween_property(ring_material, "albedo_color:a", 0.0, 0.65)
+	tween.chain().tween_callback(effect.queue_free)
 
 
 func _on_shot_fired(player_id: int, yaw: float, pitch: float, damage: int, shot_range: float) -> void:
-	var state := session.get_state()
+	var state: Dictionary = session.get_state()
 	if not state.host or state.phase != 1:
 		push_error("Shot resolution requires an active authoritative host")
 		return
-	var shooter: CharacterBody3D = session.get_node("HostPlayer" if player_id == 1 else "ClientPlayer")
-	var target: CharacterBody3D = session.get_node("ClientPlayer" if player_id == 1 else "HostPlayer")
-	var origin: Vector3 = state.players[player_id - 1].position + Vector3.UP * EYE_HEIGHT
+	var team_mode: bool = state.get("team_mode", false)
+	var shooter_name := "TeamPlayer%d" % player_id if team_mode else ("HostPlayer" if player_id == 1 else "ClientPlayer")
+	var shooter: CharacterBody3D = session.get_node(shooter_name)
+	var origin: Vector3 = state.players[player_id - 1].position + Vector3.UP * _eye_height(state.players[player_id - 1])
 	var direction := Vector3(sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
 	var query := PhysicsRayQueryParameters3D.create(origin, origin + direction * shot_range, SHOT_MASK)
 	query.exclude = [shooter.get_rid()]
-	var hit := session.get_world_3d().direct_space_state.intersect_ray(query)
-	if hit.get("collider") == target:
-		if not session.damage_player(2 if player_id == 1 else 1, damage):
-			push_error("Could not apply authoritative shot damage")
+	var hit: Dictionary = session.get_world_3d().direct_space_state.intersect_ray(query)
+	for index in range(state.players.size()):
+		if index == player_id - 1:
+			continue
+		var target_name := "TeamPlayer%d" % (index + 1) if team_mode else ("HostPlayer" if index == 0 else "ClientPlayer")
+		if hit.get("collider") == session.get_node(target_name):
+			var applied: bool
+			if team_mode:
+				applied = session.damage_player(player_id, index + 1, damage)
+			else:
+				applied = session.damage_player(index + 1, damage, player_id)
+			if not applied:
+				push_error("Could not apply authoritative shot damage")
+			break

@@ -9,7 +9,7 @@ set(GODOTCPP_BUILD_PROFILE "${CMAKE_CURRENT_SOURCE_DIR}/build_profile.json" CACH
 set(GODOTCPP_DISABLE_EXCEPTIONS OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(godot_cpp)
 
-add_library(fireteam_godot SHARED src/register_types.cpp src/fireteam_session.cpp)
+add_library(fireteam_godot SHARED src/register_types.cpp src/fireteam_session.cpp src/fireteam_team_session.cpp)
 target_link_libraries(fireteam_godot PRIVATE fireteam_core godot::cpp)
 set_target_properties(fireteam_godot PROPERTIES
   PREFIX ""

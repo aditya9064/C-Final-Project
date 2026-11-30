@@ -48,6 +48,15 @@ TEST_CASE("Player updates aim and surfaces a fire request for combat") {
   CHECK_FALSE(player.applyInput(PlayerInput{}, 0.0f));
 }
 
+TEST_CASE("Upward collision recovery does not cancel a jump") {
+  Player player{Vector3{}, 100};
+  player.applyVerticalMotion(true, 0.016f);
+  const float firstHeight = player.position().y;
+  player.resolveVerticalMotion(firstHeight, firstHeight + 0.0007f, 0.016f);
+  player.applyVerticalMotion(false, 0.016f);
+  CHECK(player.position().y > firstHeight + 0.08f);
+}
+
 TEST_CASE("Player rejects invalid movement, aim, speed, and frame time") {
   CHECK_THROWS_AS(Player(Vector3{}, 100, -1.0f), std::invalid_argument);
   CHECK_THROWS_AS(
@@ -73,11 +82,24 @@ TEST_CASE("Player rejects invalid movement, aim, speed, and frame time") {
 TEST_CASE("Dead players do not move aim or request fire") {
   Player player{Vector3{1.0f, 0.0f, 2.0f}, 100};
   player.applyInput(PlayerInput{.yaw = 0.5f}, 0.0f);
-  player.applyDamage(100);
+  player.applyDamage(200);
 
   CHECK_FALSE(player.applyInput(
       PlayerInput{.moveX = 1.0f, .yaw = 1.0f, .firePressed = true}, 1.0f));
   CHECK(player.position() == Vector3{1.0f, 0.0f, 2.0f});
   CHECK(player.yaw() == doctest::Approx(0.5f));
   CHECK(player.health() == 0);
+}
+
+TEST_CASE("Shield absorbs damage before health through an Entity reference") {
+  Player player{Vector3{}, 100};
+  fireteam::Entity& entity = player;
+  entity.applyDamage(40);
+  CHECK(player.shield() == 60);
+  CHECK(player.health() == 100);
+  entity.applyDamage(85);
+  CHECK(player.shield() == 0);
+  CHECK(player.health() == 75);
+  entity.applyDamage(0);
+  CHECK(player.health() == 75);
 }

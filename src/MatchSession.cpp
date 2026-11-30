@@ -48,6 +48,13 @@ void MatchSession::host(std::uint16_t port) {
   resetPlayers(false);
 }
 
+void MatchSession::hostSolo() {
+  stop();
+  solo_ = true;
+  localPlayerId_ = 1;
+  resetPlayers(true);
+}
+
 void MatchSession::join(std::string_view host, std::uint16_t port) {
   auto network = std::make_unique<NetworkManager>(
       NetworkManager::connectTo(host, port));
@@ -63,24 +70,35 @@ void MatchSession::stop() {
     network_.reset();
   }
   connected_ = false;
+  solo_ = false;
+  botTargetVisible_ = false;
+  bot_ = Bot{};
   localPlayerId_ = 0;
   snapshot_ = {};
   players_ = {};
   inputs_ = {};
+  grenades_ = {};
+  damageDealt_ = {};
 }
 
 void MatchSession::resetPlayers(bool includeClient) {
   players_[0] = std::make_unique<Player>(Vector3{-18.0f, 0.0f, 0.0f}, 100);
   players_[1] = includeClient
-                    ? std::make_unique<Player>(Vector3{18.0f, 0.0f, 0.0f}, 100)
+                    ? std::make_unique<Player>(Vector3{18.0f, 0.0f, 0.0f}, 100,
+                                               solo_ ? 4.0f : Player::kDefaultMoveSpeed)
                     : nullptr;
+  bot_ = Bot{};
+  botTargetVisible_ = false;
   inputs_ = {};
+  grenades_ = {};
+  damageDealt_ = {};
   refreshSnapshot(includeClient ? MatchPhase::InGame : MatchPhase::Lobby);
 }
 
 void MatchSession::refreshSnapshot(MatchPhase phase) {
   snapshot_ = {};
   snapshot_.phase = phase;
+  snapshot_.grenades = grenades_;
   for (std::size_t i = 0; i < players_.size(); ++i) {
     if (players_[i]) {
       const auto& player = *players_[i];
@@ -88,7 +106,8 @@ void MatchSession::refreshSnapshot(MatchPhase phase) {
           static_cast<std::uint32_t>(i + 1), player.position(), player.yaw(),
           player.pitch(), player.health(), player.maxHealth(),
           player.weapon().ammo(), player.weapon().magazineSize(),
-          player.weapon().reloading(), player.weapon().shotsFired()};
+          player.weapon().reloading(), player.weapon().shotsFired(),
+          player.shield(), player.maxShield(), player.crouching(), damageDealt_[i]};
     }
   }
 }
@@ -111,11 +130,19 @@ void MatchSession::rememberInput(std::size_t slot, const PlayerInput& input) {
   pending.input = input;
   pending.input.firePressed = false;
   pending.input.reloadPressed = false;
+  pending.input.grenadePressed = false;
+  pending.input.jumpPressed = false;
   pending.fire |= input.firePressed;
   pending.reload |= input.reloadPressed;
+  pending.grenade |= input.grenadePressed;
+  pending.jump |= input.jumpPressed;
   if (input.firePressed) {
     pending.fireYaw = input.yaw;
     pending.firePitch = input.pitch;
+  }
+  if (input.grenadePressed) {
+    pending.grenadeYaw = input.yaw;
+    pending.grenadePitch = input.pitch;
   }
   pending.age = 0.0f;
   pending.received = Clock::now();
@@ -128,7 +155,7 @@ void MatchSession::submitInput(const PlayerInput& input) {
   if (!active()) {
     throw std::logic_error("Input requires an active session");
   }
-  if (!connected_ || snapshot_.phase != MatchPhase::InGame) {
+  if ((!connected_ && !solo_) || snapshot_.phase != MatchPhase::InGame) {
     return;
   }
   rememberInput(localPlayerId_ - 1, input);
@@ -137,6 +164,8 @@ void MatchSession::submitInput(const PlayerInput& input) {
     network_->flush();
     inputs_[1].fire = false;
     inputs_[1].reload = false;
+    inputs_[1].grenade = false;
+    inputs_[1].jump = false;
   }
 }
 
@@ -167,8 +196,7 @@ void MatchSession::receivePacket(const std::vector<std::uint8_t>& payload) {
         (snapshot.phase == MatchPhase::InGame &&
          (snapshot.players[0].health == 0 || snapshot.players[1].health == 0)) ||
         (snapshot.phase == MatchPhase::MatchOver &&
-         ((snapshot.players[0].health == 0) ==
-          (snapshot.players[1].health == 0)))) {
+         (snapshot.players[0].health > 0 && snapshot.players[1].health > 0))) {
       throw std::invalid_argument("Snapshot violates two-player match state");
     }
     if (snapshot.phase != snapshot_.phase) {
@@ -180,6 +208,15 @@ void MatchSession::receivePacket(const std::vector<std::uint8_t>& payload) {
 }
 
 void MatchSession::simulate(float deltaSeconds) {
+  if (solo_) {
+    auto aimTarget = players_[0]->position();
+    aimTarget.y += (players_[0]->crouching() ? 0.92f : 1.63f) -
+                   (players_[1]->crouching() ? 0.92f : 1.63f);
+    auto input = bot_.think(players_[1]->position(), aimTarget,
+                            botTargetVisible_, deltaSeconds);
+    input.reloadPressed = players_[1]->weapon().ammo() == 0;
+    rememberInput(1, input);
+  }
   for (std::size_t i = 0; i < players_.size(); ++i) {
     if (snapshot_.phase != MatchPhase::InGame) {
       break;
@@ -188,36 +225,58 @@ void MatchSession::simulate(float deltaSeconds) {
     auto& pending = inputs_[i];
     player.update(deltaSeconds);
     pending.age += deltaSeconds;
-    if (pending.age > options_.inputTimeoutSeconds ||
-        expired(pending.received, options_.inputTimeoutSeconds)) {
-      pending.input = {};
+    const bool inputExpired = pending.age > options_.inputTimeoutSeconds ||
+                              expired(pending.received, options_.inputTimeoutSeconds);
+    if (inputExpired) {
       pending.fire = false;
       pending.reload = false;
-      continue;
+      pending.grenade = false;
+      pending.jump = false;
     }
     if (!player.isAlive()) {
       pending.fire = false;
       pending.reload = false;
+      pending.grenade = false;
+      pending.jump = false;
       continue;
     }
     const auto previous = player.position();
-    player.applyInput(pending.input, deltaSeconds);
+    PlayerInput input{.yaw = player.yaw(), .pitch = player.pitch(),
+                      .crouch = player.crouching()};
+    if (!inputExpired) input = pending.input;
+    if (player.crouching() && !input.crouch && standResolver_ &&
+        !standResolver_(static_cast<std::uint32_t>(i + 1), previous)) {
+      input.crouch = true;
+    }
+    player.applyInput(input, deltaSeconds);
+    player.applyVerticalMotion(std::exchange(pending.jump, false), deltaSeconds);
+    const auto desired = player.position();
     if (collisionResolver_) {
       // Restore the old position if the resolver fails, before surfacing error.
-      const auto desired = player.position();
       player.setPosition(previous);
+      refreshSnapshot(snapshot_.phase);
       const auto resolved = collisionResolver_(static_cast<std::uint32_t>(i + 1),
                                                 desired);
       if (!validPosition(resolved)) {
         throw std::invalid_argument("Collision resolver returned invalid position");
       }
       player.setPosition(resolved);
-    } else if (!validPosition(player.position())) {
+    } else {
+      player.setPosition(Vector3{desired.x, std::max(0.0f, desired.y), desired.z});
+    }
+    if (!validPosition(player.position())) {
       player.setPosition(previous);
       throw std::runtime_error("Player moved outside supported world bounds");
     }
+    player.resolveVerticalMotion(desired.y, player.position().y, deltaSeconds);
     if (std::exchange(pending.reload, false)) {
       player.weapon().reload();
+    }
+    if (std::exchange(pending.grenade, false) && !grenades_[i].active &&
+        grenadeHandler_) {
+      refreshSnapshot(MatchPhase::InGame);
+      grenadeHandler_(static_cast<std::uint32_t>(i + 1), pending.grenadeYaw,
+                      pending.grenadePitch);
     }
     const bool fire = std::exchange(pending.fire, false);
     if (fire && player.weapon().fire()) {
@@ -241,7 +300,7 @@ void MatchSession::step(float deltaSeconds) {
   }
   const float dt = std::min(deltaSeconds, options_.maxStepSeconds);
   // Bound work per frame: packet floods never create extra simulation steps.
-  for (int count = 0; count < 128; ++count) {
+  for (int count = 0; network_ && count < 128; ++count) {
     const auto event = network_->pollEvent();
     if (!event) {
       break;
@@ -298,16 +357,21 @@ void MatchSession::step(float deltaSeconds) {
   }
 }
 
-void MatchSession::applyDamage(std::uint32_t playerId, int amount) {
+void MatchSession::applyDamage(std::uint32_t playerId, int amount, std::uint32_t attackerId) {
   requireHost();
-  if (playerId < 1 || playerId > 2 || amount <= 0) {
+  if (playerId < 1 || playerId > 2 || attackerId > 2 || amount <= 0) {
     throw std::invalid_argument("Damage requires player ID 1 or 2 and a positive amount");
   }
-  if (!connected_ || snapshot_.phase != MatchPhase::InGame) {
+  if ((!connected_ && !solo_) || snapshot_.phase != MatchPhase::InGame) {
     throw std::logic_error("Damage requires a match in progress");
   }
   auto& target = *players_[playerId - 1];
+  const int before = target.health() + target.shield();
   target.applyDamage(amount);
+  if (attackerId != 0 && attackerId != playerId) {
+    damageDealt_[attackerId - 1] += static_cast<std::uint32_t>(
+        before - target.health() - target.shield());
+  }
   refreshSnapshot(target.isAlive() ? MatchPhase::InGame : MatchPhase::MatchOver);
   if (!target.isAlive()) {
     inputs_ = {};
@@ -315,9 +379,44 @@ void MatchSession::applyDamage(std::uint32_t playerId, int amount) {
   publishSnapshot();
 }
 
+void MatchSession::applyBlast(int firstDamage, int secondDamage, std::uint32_t attackerId) {
+  requireHost();
+  if (firstDamage < 0 || secondDamage < 0 || attackerId > 2) {
+    throw std::invalid_argument("Blast damage cannot be negative");
+  }
+  if ((!connected_ && !solo_) || snapshot_.phase != MatchPhase::InGame) {
+    throw std::logic_error("Blast requires a match in progress");
+  }
+  const std::array<int, 2> damage{firstDamage, secondDamage};
+  for (std::size_t i = 0; i < players_.size(); ++i) {
+    const int before = players_[i]->health() + players_[i]->shield();
+    players_[i]->applyDamage(damage[i]);
+    if (attackerId != 0 && attackerId != i + 1) {
+      damageDealt_[attackerId - 1] += static_cast<std::uint32_t>(
+          before - players_[i]->health() - players_[i]->shield());
+    }
+  }
+  const bool finished = !players_[0]->isAlive() || !players_[1]->isAlive();
+  refreshSnapshot(finished ? MatchPhase::MatchOver : MatchPhase::InGame);
+  if (finished) {
+    inputs_ = {};
+  }
+  publishSnapshot();
+}
+
+void MatchSession::setGrenadeState(std::uint32_t playerId, bool active, Vector3 position) {
+  requireHost();
+  if (playerId < 1 || playerId > 2 || !validPosition(position) ||
+      (!active && position != Vector3{})) {
+    throw std::invalid_argument("Invalid grenade state");
+  }
+  grenades_[playerId - 1] = {active, position};
+  refreshSnapshot(snapshot_.phase);
+}
+
 void MatchSession::rematch() {
   requireHost();
-  if (!connected_ || snapshot_.phase != MatchPhase::MatchOver) {
+  if ((!connected_ && !solo_) || snapshot_.phase != MatchPhase::MatchOver) {
     throw std::logic_error("Rematch requires a connected completed match");
   }
   resetPlayers(true);
@@ -340,8 +439,16 @@ void MatchSession::setCollisionResolver(CollisionResolver resolver) {
   collisionResolver_ = std::move(resolver);
 }
 
+void MatchSession::setStandResolver(StandResolver resolver) {
+  standResolver_ = std::move(resolver);
+}
+
 void MatchSession::setFireHandler(FireHandler handler) {
   fireHandler_ = std::move(handler);
+}
+
+void MatchSession::setGrenadeHandler(GrenadeHandler handler) {
+  grenadeHandler_ = std::move(handler);
 }
 
 }  // namespace fireteam

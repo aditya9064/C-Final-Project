@@ -19,6 +19,54 @@ Format (one entry per use):
 
 ---
 
+### 2026-11-28 — Aditya Miriyala — GitHub Copilot (Copilot SDK in VS Code)
+- **Where:** Godot grenade effects, browser combat presentation, remote
+  crouch transitions, and gameplay smoke tests.
+- **Why:** The player requested improved graphics and animation.
+- **What I kept/changed:** Added a short grenade blast effect, fixed grenade
+  visuals for the browser room owner, and smoothed remote crouch transitions.
+  The supplied soldier rig has no crouch clip, so crouching still compresses
+  the model rather than using a dedicated animation. Teammate review is pending.
+- **How I checked it:** Exercised a grenade in the browser and ran Godot
+  smoke tests covering replication, cancellation, effect cleanup, and crouch
+  transitions. The remote blast uses the last replicated grenade position.
+- **What I learned:** The browser room owner controls match start but is not
+  the authoritative simulation host.
+
+### 2026-11-28 — Aditya Miriyala — GitHub Copilot (Copilot SDK in VS Code)
+- **Where:** First-person weapon presentation, browser rendering preset,
+  WebSocket snapshot timing, and Godot smoke tests.
+- **Why:** Iron sights were off-center, and the browser prototype felt laggy.
+- **What I kept/changed:** Aligned the rifle sights with the camera, moved
+  local tracers to the animated barrel, disabled browser sun shadows, and
+  increased browser snapshot frequency. Teammate review remains pending.
+- **How I checked it:** Inspected ADS in the browser, measured rendering and
+  snapshot timing locally, and ran C++ and Godot integration tests. One
+  embedded-browser test improved from about 52 to 56 FPS; 60 FPS and
+  cross-device performance are not guaranteed. Pointer lock needs verification
+  in a normal browser.
+- **What I learned:** Render frame rate and network update frequency are
+  separate contributors to perceived responsiveness.
+
+### 2026-11-28 — Aditya Miriyala — GitHub Copilot (Copilot SDK in VS Code)
+- **Where:** Godot web export and browser session, local WebSocket gateway and
+  HTTP server, browser multiplayer smoke test, and run instructions.
+- **Why:** The team wanted players to join the 3v3 game in a browser instead
+  of installing a native build. The initial target is one shared room; public
+  hosting will be chosen later.
+- **What I kept/changed:** Copilot added a browser client and local gateway
+  that forwards inputs to the existing authoritative C++ match. The existing
+  LAN mode remains separate. Teammate review and understanding are still
+  pending.
+- **How I checked it:** Consulted Godot 4.7's web-export documentation;
+  exported the game, exercised browser join/start/movement with a second
+  WebSocket observer, ran `res://tests/web_multiplayer_smoke.gd`,
+  `python3 tests/test_godot_processes.py <godot>`, and the C++ tests.
+  Public hosting, cross-browser performance, and separate-device play remain
+  unverified.
+- **What I learned:** The browser cannot use the existing ENet/UDP transport
+  directly; the prototype sends WebSocket messages to a native host instead.
+
 ### 2026-11-04 — Aditya Miriyala — GitHub Copilot (Copilot SDK in VS Code)
 - **Where:** Project ideation; `docs/proposal.md`; initial repository
   scaffolding (`CMakeLists.txt`, `.github/` templates/CI, `README.md`).
@@ -133,6 +181,85 @@ Format (one entry per use):
   avoids separate movement rules for local and future networked controls.
 
 <!-- Add further entries above this line as the project progresses. -->
+
+### 2026-11-19 - Jump and crouch controls - GitHub Copilot
+- **Why:** The user reported being unable to jump or crouch. Jumping had not
+  been implemented, and crouch previously relied only on physical Ctrl input.
+- **Generated changes:** Added Space-to-jump, host-side gravity, landing and
+  overhead collision, replicated jump requests, and C as an alternative to
+  Ctrl for crouching. Control also checks the logical modifier-key state.
+  The updated protocol requires matching version 6 builds.
+- **Validation:** Core tests cover jump buffering, no double jumping, landing,
+  collision recovery, and multiplayer replication. Godot tests exercise both
+  crouch inputs, jumping in the arena, ceiling collisions and multiplayer.
+
+### 2026-11-19 - Bot combat, hit feedback, and crouch - GitHub Copilot
+- **Why:** The user wanted teammates that visibly fight and use grenades,
+  outgoing damage numbers, and crouching.
+- **Generated changes:** Equipped remote soldiers with rifles and firing/reload
+  animations; added bot grenade decisions, host-attributed damage feedback,
+  and replicated crouching with slower movement, lower eye/hitbox and a
+  standing-clearance check. Version 5 of the wire protocol is required on all
+  peers. The supplied soldier rig has no crouch or grenade-throw animation;
+  crouched models are vertically compressed, and bot navigation remains basic.
+- **Validation:** C++ tests cover both teams' bot attacks, damage attribution,
+  crouch clearance decisions and protocol round trips. Godot tests exercise
+  actual collision shapes, overhead clearance, input, HUD and multiplayer
+  replication; inspected a rendered close-up of the equipped soldier.
+
+### 2026-11-19 - Aim, tracers, and bot movement - GitHub Copilot
+- **Why:** The user could not see bullets, wanted first-person aim zoom, and
+  reported stationary bots.
+- **Generated changes:** Added right-click zoom and viewmodel positioning,
+  cosmetic tracers for confirmed local and remote shots, and movement while
+  bots engage. Bots also attempt to reverse or change patrol direction when
+  blocked; they do not have navigation-mesh pathfinding.
+- **Validation:** Added C++ movement/recovery tests and Godot tests for zoom,
+  tracers, and movement in the real arena. Windowed aim and tracer captures
+  were inspected; a windowed input test passed on retry after losing focus.
+  Physical LAN performance and all map obstructions remain unverified.
+
+### 2026-11-19 - 3v3 lobby and match foundation - GitHub Copilot
+- **Why:** The user requested an online lobby, manual start with bot filling,
+  late joining, and 3v3 score-and-respawn rules.
+- **Generated changes:** Added a LAN 3v3 lobby and match with host-controlled
+  start, bot filling and late replacement, shields, friendly-fire prevention,
+  10-second respawn, a 30-kill win, and rematch. Added six-player snapshots,
+  server-assigned peer/input ownership, per-bot controllers and Godot arena,
+  HUD, rifle and grenade integration. Browser support and a website are
+  not implemented.
+  Learner and teammate review remain unconfirmed.
+- **Validation:** C++ tests cover roster capacity, unauthorized start,
+  late join and disconnect, input ownership, invalid packets, shield damage,
+  respawn, match completion and rematch. Godot tests cover team visuals,
+  shots, grenades and respawn in the arena; three separate processes tested
+  late joining and replicated score on loopback. A windowed team smoke test
+  passed. Physical LAN, browser and public internet play remain unverified.
+
+### 2026-11-19 - Combat feedback, shields, and bot balance - GitHub Copilot
+- **Why:** The user reported sudden deaths, stationary figures, and overly
+  accurate bot fire, and requested 100 shield plus 100 health per player.
+- **Generated changes:** Hid arena QA mannequins in gameplay while retaining
+  them for arena inspection; added enemy shot tracers and damage feedback;
+  slowed and varied bot shots; and added shield-first damage, replication,
+  HUD display, and shield reset on rematch. Shield regeneration is disabled.
+- **Validation:** C++ tests cover shield damage and bot reaction/cadence.
+  Godot tests cover health/shield display, combat, and two-process loopback.
+  The requested 3v3 mode and score-based respawn are not yet implemented.
+
+### 2026-11-19 - Solo bot and grenades - GitHub Copilot
+- **Why:** The user requested Khushal's combat work in the existing game and
+  chose a separate solo bot mode.
+- **Generated changes:** Adapted Khushal's patrol/engage bot and grenade
+  fuse, throw, blast radius, and falloff to the authoritative two-player
+  session and Godot physics. Added replicated grenade state and throw input,
+  simultaneous blast damage, and an offline solo option. The bot uses fixed
+  waypoints, not full pathfinding; the grenade uses Godot rigid-body physics
+  rather than Khushal's standalone projectile class. Review by teammates and
+  the learner remains unconfirmed.
+- **Validation:** C++ tests and Godot host/client loopback tests exercise bot
+  behavior, cover, grenade replication, explosions, and match outcomes.
+  Two-computer LAN play and cross-platform gameplay remain unverified.
 
 ### 2026-11-18 - Player smoothing and rig repair - GitHub Copilot
 - **Why:** The user requested smoother multiplayer and fewer character

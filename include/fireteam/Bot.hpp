@@ -1,0 +1,36 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+
+#include "fireteam/Player.hpp"
+
+namespace fireteam {
+
+// Patrol/engage behavior adapted from Khushal's combat branch. Movement,
+// sight and damage are resolved by the authoritative session and arena.
+class Bot {
+ public:
+  Bot() = default;
+  explicit Bot(std::array<Vector3, 4> waypoints, float grenadeDelay = 7.0f);
+  PlayerInput think(Vector3 position, Vector3 target, bool targetVisible,
+                    float deltaSeconds);
+
+ private:
+  std::array<Vector3, 4> waypoints_{{{18, 0, 0}, {12, 0, 0},
+                                     {12, 0, 6}, {18, 0, 6}}};
+  std::size_t waypoint_ = 0;
+  float fireCooldown_ = 0.0f;
+  float grenadeCooldown_ = 7.0f;
+  float sightTime_ = 0.0f;
+  std::size_t shotIndex_ = 0;
+  Vector3 lastPosition_{};
+  bool hasLastPosition_ = false;
+  bool wasMoving_ = false;
+  int strafeDirection_ = 1;
+  float strafeTime_ = 0.0f;
+  float blockedTime_ = 0.0f;
+  float recoveryTime_ = 0.0f;
+};
+
+}  // namespace fireteam

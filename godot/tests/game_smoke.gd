@@ -45,6 +45,8 @@ func _check_clip_motion(player: AnimationPlayer, skeleton: Skeleton3D, clip: Str
 func _run() -> void:
 	var game = load("res://scenes/game.tscn").instantiate()
 	root.add_child(game)
+	_check(game.get_node("Arena").find_children("TEMP_Character*", "", true, false).is_empty(),
+		"Gameplay arena must not show non-interactive QA mannequins")
 	var client := FireteamSession.new()
 	root.add_child(client)
 	game.session.session_error.connect(func(message: String): errors.append(message))
@@ -68,6 +70,8 @@ func _run() -> void:
 			var soldier_skeletons: Array[Node] = visuals.soldiers[i].find_children("*", "Skeleton3D", true, false)
 			_check(soldier_skeletons.size() == 1, "Soldier must have a skeleton")
 			if soldier_skeletons.size() == 1:
+				_check(visuals.soldiers[i].find_child("RifleAttachment", true, false) != null,
+					"Soldiers must visibly carry rifles")
 				for clip in ["idle", "jog"]:
 					_check(visuals.soldier_animations[i].get_animation(clip).loop_mode != Animation.LOOP_NONE,
 						clip + " must loop")
@@ -98,6 +102,33 @@ func _run() -> void:
 			"Remote soldier must be visible")
 		_check(visuals.viewmodel.get_parent() == game.camera,
 			"Viewmodel must follow the first-person camera")
+		visuals.animation_player.stop()
+		visuals.set_aiming(true, 1.0)
+		var sight: int = visuals.viewmodel_skeleton.find_bone("tag_sight_on_0199")
+		_check(sight >= 0, "Viewmodel must have a sight attachment")
+		if sight >= 0:
+			var sight_world: Vector3 = visuals.viewmodel_skeleton.to_global(
+				visuals.viewmodel_skeleton.get_bone_global_pose(sight).origin)
+			var sight_camera: Vector3 = game.camera.to_local(sight_world)
+			_check(absf(sight_camera.x) < 0.03 and absf(sight_camera.y) < 0.03 and sight_camera.z < 0,
+				"ADS sight must be near the camera's aim ray: %s" % sight_camera)
+		for aim in [true, false]:
+			visuals.set_aiming(aim, 1.0)
+			var muzzle: Vector3 = visuals.viewmodel_skeleton.to_global(
+				visuals.viewmodel_skeleton.get_bone_global_pose(visuals.muzzle_bone).origin)
+			var children_before := visuals.get_child_count()
+			visuals._show_shot(0, game.session.get_state().players[0], true)
+			var tracer := visuals.get_child(-1) as MeshInstance3D
+			_check(visuals.get_child_count() == children_before + 1 and tracer != null,
+				"Local shot must create a tracer")
+			if tracer != null and tracer.mesh is CylinderMesh:
+				var half_beam: Vector3 = tracer.global_basis.y * (tracer.mesh.height / 2.0)
+				_check(minf((tracer.global_position - half_beam).distance_to(muzzle),
+					(tracer.global_position + half_beam).distance_to(muzzle)) < 0.001,
+					"Tracer must originate at the animated muzzle")
+		visuals.set_aiming(false, 1.0)
+		_check(visuals.viewmodel.position.distance_to(visuals.VIEWMODEL_HIP) < 0.001,
+			"Releasing aim must restore the hip-fire view")
 		var dead_state: Dictionary = game.session.get_state().duplicate(true)
 		dead_state.players[0].health = 0
 		visuals.update_view(dead_state)
@@ -109,6 +140,21 @@ func _run() -> void:
 			"Viewmodel must play its draw animation when shown")
 		var movement_state: Dictionary = game.session.get_state().duplicate(true)
 		visuals.update_view(movement_state, 0.016)
+		var standing_scale: Vector3 = visuals.soldiers[1].scale
+		movement_state.players[1].crouching = true
+		visuals.update_view(movement_state, 0.016)
+		visuals._render_soldiers(0.05)
+		_check(visuals.soldiers[1].scale.y < standing_scale.y and
+			visuals.soldiers[1].scale.y > visuals.visual_scale_targets[1].y,
+			"Remote crouch must transition smoothly")
+		visuals._render_soldiers(1.0)
+		_check(visuals.soldiers[1].scale.distance_to(visuals.visual_scale_targets[1]) < 0.001,
+			"Remote crouch must reach its target height")
+		movement_state.players[1].crouching = false
+		visuals.update_view(movement_state, 0.016)
+		visuals._render_soldiers(1.0)
+		_check(visuals.soldiers[1].scale.distance_to(standing_scale) < 0.001,
+			"Standing must restore the remote model's size")
 		var remote_body: Node3D = game.session.get_node("ClientPlayer")
 		var original_body_position := remote_body.global_position
 		var original_visual_position: Vector3 = visuals.soldiers[1].global_position
@@ -177,8 +223,25 @@ func _run() -> void:
 	_check(not hud.visible, "HUD must hide when controls are inactive")
 	hud.update_state(game.session.get_state(), true)
 	_check(hud.visible and hud.team_label.text == "TEAL", "Host HUD must show the teal team")
+	var hit_state: Dictionary = game.session.get_state().duplicate(true)
+	hit_state.players[1].damage_dealt = 25
+	hud.update_state(hit_state, true)
+	_check(not hud.hit_indicator.visible, "Another player's damage must not show as a local hit")
+	hit_state.players[0].damage_dealt = 30
+	hud.update_state(hit_state, true)
+	_check(hud.hit_indicator.visible and hud.hit_indicator.text == "30", "HUD must show confirmed damage")
+	hud.update_state(game.session.get_state(), true)
+	_check(not hud.hit_indicator.visible, "Reset damage totals must clear hit feedback")
+	var hurt_state: Dictionary = game.session.get_state().duplicate(true)
+	hurt_state.players[0].shield -= 25
+	hud.update_state(hurt_state, true)
+	_check(hud.damage_indicator.visible, "Damage must be visible to the player")
+	hud.update_state(game.session.get_state(), true)
+	_check(not hud.damage_indicator.visible, "Restored health must clear damage feedback")
 	_check(hud.health_bar.value == 100 and hud.health_label.text == "100",
 		"HUD must show replicated local health")
+	_check(hud.shield_bar.value == 100 and hud.shield_label.text == "100",
+		"HUD must show replicated local shield")
 	_check(hud.ammo_label.text == "30 / 30", "HUD must show the authoritative magazine")
 	_check(hud.phase_label.text == "IN GAME" and hud.crosshair.visible,
 		"HUD must show the match phase and crosshair")
@@ -193,6 +256,9 @@ func _run() -> void:
 		"HUD must show elimination and hide the crosshair")
 	_check(hud.phase_label.text == "MATCH OVER" and hud.result_label.text == "TEAL WINS",
 		"HUD must show the authoritative match winner")
+	root.grab_focus()
+	await process_frame
+	await process_frame
 	game.yaw = PI / 2
 	game._capture()
 	var press := InputEventKey.new()
@@ -211,6 +277,50 @@ func _run() -> void:
 	_check(player.position.x > -17.5, "WASD input did not move out of the arena spawn")
 	_check(absf(game.camera.position.y - player.position.y - 1.63) < 0.01, "Wrong first-person eye height")
 	_check(game.camera.position.distance_to(player.position + Vector3(0, 1.63, 0)) < 0.2, "Camera did not follow C++ player")
+	var crouch := InputEventKey.new()
+	crouch.keycode = KEY_CTRL
+	crouch.pressed = true
+	Input.parse_input_event(crouch)
+	for _frame in range(8):
+		await physics_frame
+	player = game.session.get_state().players[0]
+	_check(player.crouching and absf(game.camera.position.y - player.position.y - 0.92) < 0.01,
+		"Ctrl must crouch and lower the first-person camera")
+	crouch.pressed = false
+	Input.parse_input_event(crouch)
+	for _frame in range(8):
+		await physics_frame
+	_check(not game.session.get_state().players[0].crouching, "Releasing Ctrl must stand when clear")
+	var crouch_c := InputEventKey.new()
+	crouch_c.physical_keycode = KEY_C
+	crouch_c.keycode = KEY_C
+	crouch_c.pressed = true
+	Input.parse_input_event(crouch_c)
+	for _frame in range(8):
+		await physics_frame
+	_check(game.session.get_state().players[0].crouching, "Holding C must crouch")
+	crouch_c.pressed = false
+	Input.parse_input_event(crouch_c)
+	for _frame in range(8):
+		await physics_frame
+	_check(not game.session.get_state().players[0].crouching, "Releasing C must stand when clear")
+	var ground_y: float = game.session.get_state().players[0].position.y
+	var jump := InputEventKey.new()
+	jump.keycode = KEY_SPACE
+	jump.physical_keycode = KEY_SPACE
+	jump.pressed = true
+	Input.parse_input_event(jump)
+	await physics_frame
+	jump.pressed = false
+	Input.parse_input_event(jump)
+	var peak := ground_y
+	for _frame in range(100):
+		await physics_frame
+		peak = maxf(peak, game.session.get_state().players[0].position.y)
+	_check(peak > ground_y + 0.8, "Space must jump above the ground: ground=%f peak=%f position=%s" %
+		[ground_y, peak, game.session.get_state().players[0].position])
+	_check(absf(game.session.get_state().players[0].position.y - ground_y) < 0.08,
+		"Player must land after jumping")
 	var mouse := InputEventMouseMotion.new()
 	mouse.relative = Vector2(20, -20)
 	game._input(mouse)
@@ -219,14 +329,38 @@ func _run() -> void:
 	_check(game.pitch > 0, "Mouse input did not update pitch")
 	_check(game.camera.rotation.x > 0, "Camera did not use first-person aim")
 	_check(not game.menu.visible, "Menu should be hidden while playing")
+	var aim := InputEventMouseButton.new()
+	aim.button_index = MOUSE_BUTTON_RIGHT
+	aim.pressed = true
+	game._input(aim)
+	for _frame in range(12):
+		await physics_frame
+	_check(game.aiming and game.camera.fov < 60.0, "Right mouse must zoom the camera")
+	aim.pressed = false
+	game._input(aim)
+	for _frame in range(12):
+		await physics_frame
+	_check(not game.aiming and game.camera.fov > 68.0, "Releasing right mouse must restore the view")
 	var click := InputEventMouseButton.new()
 	click.button_index = MOUSE_BUTTON_LEFT
 	click.pressed = true
 	game._input(click)
+	var local_tracer_seen := false
 	for _frame in range(8):
 		await physics_frame
+		local_tracer_seen = local_tracer_seen or visuals.find_child("ShotTracer", false, false) != null
 	_check(visuals.animation_player.current_animation == "fire", "Fire input must play the fire animation")
 	_check(game.session.get_state().players[0].ammo == 29, "A shot must consume ammunition")
+	_check(local_tracer_seen, "A confirmed local shot must show a visible tracer")
+	var remote_state: Dictionary = game.session.get_state().duplicate(true)
+	visuals.update_view(remote_state)
+	var old_tracers: int = visuals.find_children("*", "MeshInstance3D", false, false).size()
+	remote_state.players[1].shots_fired += 1
+	visuals.update_view(remote_state)
+	_check(visuals.find_children("*", "MeshInstance3D", false, false).size() > old_tracers,
+		"A confirmed remote shot must show a visible tracer")
+	_check(visuals.soldier_animations[1].current_animation == "fire",
+		"A confirmed remote shot must play the soldier firing animation")
 	var reload := InputEventKey.new()
 	reload.keycode = KEY_R
 	reload.pressed = true
@@ -246,6 +380,19 @@ func _run() -> void:
 	await physics_frame
 	await physics_frame
 	_check(game.menu.visible and not game.controls_active, "Disconnect did not restore the menu")
+	game._start_solo()
+	_check(game.session.get_state().solo and game.session.get_state().phase == 1,
+		"Solo button must start a bot match")
+	var grenade := InputEventKey.new()
+	grenade.keycode = KEY_G
+	grenade.pressed = true
+	game._input(grenade)
+	for _frame in range(10):
+		if game.session.get_state().grenades[0].active:
+			break
+		await physics_frame
+	_check(game.session.get_state().grenades[0].active, "G must throw a grenade in solo mode")
+	game.session.stop_game()
 	client.free()
 	client_visuals.free()
 	client_camera.free()

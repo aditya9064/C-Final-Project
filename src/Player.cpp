@@ -1,6 +1,7 @@
 #include "fireteam/Player.hpp"
 #include "fireteam/Rifle.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -30,6 +31,15 @@ Player::Player(Vector3 position, int maxHealth, float moveSpeed)
   }
 }
 
+void Player::applyDamage(int amount) {
+  if (amount <= 0) {
+    return;
+  }
+  const int absorbed = std::min(shield_, amount);
+  shield_ -= absorbed;
+  Entity::applyDamage(amount - absorbed);
+}
+
 bool Player::applyInput(const PlayerInput& input, float deltaSeconds) {
   if (!std::isfinite(deltaSeconds) || deltaSeconds < 0.0f) {
     throw std::invalid_argument("deltaSeconds must be finite and non-negative");
@@ -43,15 +53,41 @@ bool Player::applyInput(const PlayerInput& input, float deltaSeconds) {
 
   yaw_ = input.yaw;
   pitch_ = input.pitch;
+  crouching_ = input.crouch;
 
   const float sinYaw = std::sin(yaw_);
   const float cosYaw = std::cos(yaw_);
   const Vector3 right{cosYaw, 0.0f, sinYaw};
   const Vector3 forward{sinYaw, 0.0f, -cosYaw};
   const Vector3 movement = right * input.moveX + forward * input.moveZ;
-  position_ += movement * (moveSpeed_ * deltaSeconds);
+  position_ += movement * (moveSpeed_ * (crouching_ ? kCrouchSpeedFactor : 1.0f) * deltaSeconds);
 
   return input.firePressed;
+}
+
+void Player::applyVerticalMotion(bool jump, float deltaSeconds) {
+  if (!std::isfinite(deltaSeconds) || deltaSeconds < 0.0f) {
+    throw std::invalid_argument("deltaSeconds must be finite and non-negative");
+  }
+  if (jump && grounded_) {
+    verticalVelocity_ = 5.5f;
+    grounded_ = false;
+  }
+  verticalVelocity_ -= 9.8f * deltaSeconds;
+  position_.y += verticalVelocity_ * deltaSeconds;
+}
+
+void Player::resolveVerticalMotion(float desiredY, float resolvedY, float deltaSeconds) {
+  if (deltaSeconds == 0.0f) return;
+  constexpr float tolerance = 0.00001f;
+  const bool landed = verticalVelocity_ < 0.0f && resolvedY > desiredY + tolerance;
+  const bool hitCeiling = verticalVelocity_ > 0.0f && resolvedY < desiredY - tolerance;
+  if (landed || hitCeiling) {
+    grounded_ = landed;
+    verticalVelocity_ = 0.0f;
+  } else {
+    grounded_ = false;
+  }
 }
 
 void Player::update(float deltaSeconds) {

@@ -38,9 +38,8 @@ class Entity {
 
   // Reduces health by `amount`, clamping at 0. Non-positive `amount` is
   // ignored (you can't "damage" something by a negative number to heal it).
-  // Not virtual: every entity takes damage the same way. Subclasses that
-  // need a reaction to damage can check `isAlive()` in their update().
-  void applyDamage(int amount);
+  // Players override this to absorb damage with shields first.
+  virtual void applyDamage(int amount);
 
   // Accessors are `const` because they don't modify the object; this lets
   // them be called on `const Entity&` (e.g. when another entity is only

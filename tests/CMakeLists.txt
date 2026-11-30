@@ -18,6 +18,9 @@ add_executable(fireteam_tests
   test_network_protocol.cpp
   test_network_manager.cpp
   test_match_session.cpp
+  test_team_lobby.cpp
+  test_team_match.cpp
+  test_team_session.cpp
   test_entity.cpp
   test_game_world.cpp
   test_game_state.cpp

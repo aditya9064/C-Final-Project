@@ -1,4 +1,5 @@
 #include "fireteam_session.hpp"
+#include "fireteam_team_session.hpp"
 
 #include <godot_cpp/godot.hpp>
 
@@ -7,6 +8,7 @@ namespace {
 void initialize(godot::ModuleInitializationLevel level) {
   if (level == godot::MODULE_INITIALIZATION_LEVEL_SCENE) {
     GDREGISTER_CLASS(fireteam::FireteamSession);
+    GDREGISTER_CLASS(fireteam::FireteamTeamSession);
   }
 }
 

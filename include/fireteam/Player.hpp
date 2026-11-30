@@ -15,6 +15,9 @@ struct PlayerInput {
   float pitch = 0.0f;
   bool firePressed = false;
   bool reloadPressed = false;
+  bool grenadePressed = false;
+  bool crouch = false;
+  bool jumpPressed = false;
 };
 
 bool isValidPlayerInput(const PlayerInput& input) noexcept;
@@ -22,6 +25,7 @@ bool isValidPlayerInput(const PlayerInput& input) noexcept;
 class Player : public Entity {
  public:
   static constexpr float kDefaultMoveSpeed = 5.0f;
+  static constexpr float kCrouchSpeedFactor = 0.6f;
 
   explicit Player(Vector3 position, int maxHealth,
                   float moveSpeed = kDefaultMoveSpeed);
@@ -29,10 +33,16 @@ class Player : public Entity {
   // Applies movement and view angles; returns true when a fire request was
   // present for the combat system to handle.
   bool applyInput(const PlayerInput& input, float deltaSeconds);
+  void applyVerticalMotion(bool jump, float deltaSeconds);
+  void resolveVerticalMotion(float desiredY, float resolvedY, float deltaSeconds);
+  void applyDamage(int amount) override;
 
   float yaw() const { return yaw_; }
   float pitch() const { return pitch_; }
   float moveSpeed() const { return moveSpeed_; }
+  bool crouching() const { return crouching_; }
+  int shield() const { return shield_; }
+  int maxShield() const { return 100; }
   Weapon& weapon() { return *weapon_; }
   const Weapon& weapon() const { return *weapon_; }
 
@@ -42,6 +52,10 @@ class Player : public Entity {
   float yaw_ = 0.0f;
   float pitch_ = 0.0f;
   float moveSpeed_;
+  bool crouching_ = false;
+  float verticalVelocity_ = 0.0f;
+  bool grounded_ = true;
+  int shield_ = 100;
   std::unique_ptr<Weapon> weapon_;
 };
 

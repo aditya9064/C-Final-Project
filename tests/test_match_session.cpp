@@ -1,7 +1,9 @@
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 #include <thread>
@@ -62,6 +64,55 @@ bool connectRaw(MatchSession& host, NetworkManager& client) {
 
 }  // namespace
 
+TEST_CASE("Solo match patrols, engages and restarts without a network peer") {
+  MatchSession host;
+  host.hostSolo();
+  CHECK(host.active());
+  CHECK(host.isHost());
+  CHECK(host.solo());
+  CHECK_FALSE(host.connected());
+  CHECK(host.snapshot().phase == MatchPhase::InGame);
+  host.step(0.1f);
+  CHECK(host.snapshot().players[1].position.x < 18.0f);
+  int shots = 0;
+  float firstAimOffset = 0.0f;
+  host.setFireHandler([&](std::uint32_t id, float yaw, float, int, float) {
+    if (id == 2) {
+      if (shots == 0) {
+        const auto direction = host.snapshot().players[0].position -
+                               host.snapshot().players[1].position;
+        const auto exactYaw = std::atan2(direction.x, -direction.z);
+        firstAimOffset = std::remainder(yaw - exactYaw, 6.28318530718f);
+      }
+      ++shots;
+    }
+  });
+  host.setBotTargetVisible(true);
+  for (int i = 0; i < 7; ++i) {
+    host.step(0.1f);
+  }
+  CHECK(shots == 0);
+  for (int i = 0; i < 2; ++i) {
+    host.step(0.1f);
+  }
+  CHECK(shots == 1);
+  CHECK(std::abs(firstAimOffset) > 0.02f);
+  host.step(0.1f);
+  CHECK(shots == 1);
+  for (int i = 0; i < 12; ++i) {
+    host.step(0.1f);
+  }
+  CHECK(shots == 2);
+  host.applyDamage(2, 200);
+  CHECK(host.winnerId() == 1);
+  host.rematch();
+  CHECK(host.snapshot().players[1].health == 100);
+  CHECK(host.snapshot().players[1].shield == 100);
+  CHECK(host.snapshot().phase == MatchPhase::InGame);
+  host.stop();
+  CHECK_FALSE(host.active());
+}
+
 TEST_CASE("Match sessions connect with fixed identities and authoritative spawns") {
   MatchSession host;
   MatchSession client;
@@ -104,6 +155,61 @@ TEST_CASE("Client inputs move only on host time and replicate in snapshots") {
   host.submitInput(PlayerInput{.moveZ = 1.0f});
   host.step(0.1f);
   CHECK(host.snapshot().players[0].position.z == doctest::Approx(-0.5f));
+}
+
+TEST_CASE("Duel crouch and credited damage replicate to the attacker") {
+  MatchSession host;
+  MatchSession client;
+  REQUIRE(connect(host, client));
+  client.submitInput(PlayerInput{.crouch = true});
+  REQUIRE(pumpUntil(host, client, [&] { return client.snapshot().players[1].crouching; }));
+  host.applyDamage(1, 25, 2);
+  host.applyBlast(10, 10, 2);
+  REQUIRE(pumpUntil(host, client, [&] { return client.snapshot().players[1].damageDealt == 35; }));
+  CHECK(client.snapshot().players[0].damageDealt == 0);
+  host.applyDamage(1, 500, 2);
+  REQUIRE(pumpUntil(host, client, [&] { return client.snapshot().phase == MatchPhase::MatchOver; }));
+  CHECK(client.snapshot().players[1].damageDealt == 200);
+  host.rematch();
+  REQUIRE(pumpUntil(host, client, [&] { return client.snapshot().phase == MatchPhase::InGame; }));
+  CHECK(client.snapshot().players[1].damageDealt == 0);
+  CHECK_FALSE(client.snapshot().players[1].crouching);
+}
+
+TEST_CASE("Jump is buffered once, cannot repeat in midair, and lands without input") {
+  MatchSession host;
+  host.hostSolo();
+  host.submitInput(PlayerInput{.jumpPressed = true});
+  host.submitInput(PlayerInput{});
+  host.step(0.1f);
+  CHECK(host.snapshot().players[0].position.y > 0.4f);
+  host.submitInput(PlayerInput{.jumpPressed = true});
+  float highest = 0.0f;
+  for (int i = 0; i < 15; ++i) {
+    host.step(0.1f);
+    highest = std::max(highest, host.snapshot().players[0].position.y);
+  }
+  CHECK(highest < 1.6f);
+  CHECK(host.snapshot().players[0].position.y == doctest::Approx(0.0f));
+  host.submitInput(PlayerInput{.jumpPressed = true});
+  host.step(0.1f);
+  CHECK(host.snapshot().players[0].position.y > 0.4f);
+}
+
+TEST_CASE("Duel client jump is simulated by the host and replicated") {
+  MatchSession host;
+  MatchSession client;
+  REQUIRE(connect(host, client));
+  client.submitInput(PlayerInput{.jumpPressed = true});
+  float observedHeight = 0.0f;
+  for (int i = 0; i < 100; ++i) {
+    host.step(0.02f);
+    client.step(0.02f);
+    observedHeight = std::max(observedHeight, client.snapshot().players[1].position.y);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  CHECK(observedHeight > 0.8f);
+  CHECK(host.snapshot().players[1].position.y == doctest::Approx(0.0f));
 }
 
 TEST_CASE("Stale input is released without moving or repeating fire forever") {
@@ -165,6 +271,40 @@ TEST_CASE("Host enforces client shot cooldown and replicates reload state") {
   CHECK(shots == 1);
 }
 
+TEST_CASE("Client grenade requests and positions are host-authoritative") {
+  MatchSession host;
+  MatchSession client;
+  REQUIRE(connect(host, client));
+  int throws = 0;
+  float yaw = 0;
+  host.setGrenadeHandler([&](std::uint32_t id, float angle, float) {
+    CHECK(id == 2);
+    yaw = angle;
+    ++throws;
+    host.setGrenadeState(id, true, Vector3{5, 2, 1});
+  });
+  client.submitInput(PlayerInput{.yaw = 1.0f, .grenadePressed = true});
+  client.submitInput(PlayerInput{.yaw = 0.0f});
+  REQUIRE(pumpUntil(host, client, [&] { return client.snapshot().grenades[1].active; }));
+  CHECK(throws == 1);
+  CHECK(yaw == doctest::Approx(1.0f));
+  CHECK(client.snapshot().grenades[1].position == Vector3{5, 2, 1});
+  client.submitInput(PlayerInput{.grenadePressed = true});
+  for (int i = 0; i < 10; ++i) {
+    host.step(0.0f);
+    client.step(0.0f);
+  }
+  CHECK(throws == 1);
+  CHECK_THROWS_AS(client.setGrenadeState(2, false, {}), std::logic_error);
+  host.setGrenadeState(2, false, {});
+  host.applyBlast(200, 200);
+  REQUIRE(pumpUntil(host, client, [&] { return client.snapshot().phase == MatchPhase::MatchOver; }));
+  CHECK(host.winnerId() == 0);
+  CHECK(client.winnerId() == 0);
+  CHECK(client.snapshot().players[0].health == 0);
+  CHECK(client.snapshot().players[1].health == 0);
+}
+
 TEST_CASE("Collision and fire callbacks use authoritative state and allow elimination") {
   MatchSession host;
   MatchSession client;
@@ -180,7 +320,7 @@ TEST_CASE("Collision and fire callbacks use authoritative state and allow elimin
   });
   host.setFireHandler([&](std::uint32_t id, float, float, int, float) {
     CHECK(id == 1);
-    host.applyDamage(2, 100);
+    host.applyDamage(2, 200);
   });
   host.submitInput(PlayerInput{.moveX = 1.0f, .firePressed = true});
   host.step(0.1f);
@@ -203,6 +343,10 @@ TEST_CASE("Damage winner freezing and rematch are host-authoritative") {
   CHECK_THROWS_AS(host.applyDamage(2, 0), std::invalid_argument);
   CHECK_THROWS_AS(host.rematch(), std::logic_error);
   host.applyDamage(1, 25);
+  CHECK(host.snapshot().players[0].shield == 75);
+  CHECK(host.snapshot().players[0].health == 100);
+  host.applyDamage(1, 100);
+  CHECK(host.snapshot().players[0].shield == 0);
   CHECK(host.snapshot().players[0].health == 75);
   host.applyDamage(1, 1000);
   CHECK(host.winnerId() == 2);
@@ -366,7 +510,7 @@ TEST_CASE("Rematch does not replay the client's movement from the previous match
   REQUIRE(pumpUntil(host, client, [&] {
     return host.snapshot().players[1].pitch == 0.1f;
   }));
-  host.applyDamage(1, 100);
+  host.applyDamage(1, 200);
   REQUIRE(pumpUntil(host, client, [&] { return client.winnerId() == 2; }));
   host.rematch();
   REQUIRE(pumpUntil(host, client, [&] {

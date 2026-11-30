@@ -2,6 +2,7 @@
   "enabled_classes": [
     "Node3D", "CharacterBody3D", "KinematicCollision3D", "CollisionShape3D", "CapsuleShape3D",
     "MeshInstance3D", "CapsuleMesh", "StandardMaterial3D", "Camera3D",
-    "Input", "InputEvent", "InputEventMouseMotion", "SceneTree", "Engine", "OS"
+    "Input", "InputEvent", "InputEventMouseMotion", "SceneTree", "Engine", "OS",
+    "BoxShape3D", "PhysicsShapeQueryParameters3D", "PhysicsDirectSpaceState3D", "World3D"
   ]
 }

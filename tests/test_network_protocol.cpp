@@ -12,7 +12,66 @@ using fireteam::GameSnapshot;
 using fireteam::MatchPhase;
 using fireteam::NetworkProtocol;
 using fireteam::PlayerSnapshot;
+using fireteam::SlotController;
+using fireteam::TeamSnapshot;
 using fireteam::Vector3;
+
+TEST_CASE("Team snapshots round-trip six players, timers and assigned slot") {
+  TeamSnapshot snapshot;
+  snapshot.phase = MatchPhase::InGame;
+  snapshot.localSlot = 1;
+  snapshot.scores = {4, 3};
+  for (std::size_t i = 0; i < snapshot.players.size(); ++i) {
+    snapshot.controllers[i] = i < 2 ? SlotController::Human : SlotController::Bot;
+    snapshot.players[i] = PlayerSnapshot{static_cast<std::uint32_t>(i + 1),
+        Vector3{static_cast<float>(i), 0, 0}, 0, 0, 100, 100, 30, 30, false, 0, 100, 100};
+  }
+  snapshot.players[4].health = 0;
+  snapshot.players[1].crouching = true;
+  snapshot.players[1].damageDealt = 125;
+  snapshot.players[4].shield = 0;
+  snapshot.respawnRemaining[4] = 9.5f;
+  snapshot.grenades[2] = {true, Vector3{1, 2, 3}};
+  const auto packet = NetworkProtocol::encodeTeamSnapshot(snapshot);
+  const auto decoded = NetworkProtocol::decodeTeamSnapshot(packet);
+  CHECK(decoded.localSlot == 1);
+  CHECK(decoded.scores == snapshot.scores);
+  CHECK(decoded.controllers == snapshot.controllers);
+  CHECK(decoded.respawnRemaining[4] == doctest::Approx(9.5f));
+  CHECK(decoded.players[5].playerId == 6);
+  CHECK(decoded.players[1].crouching);
+  CHECK(decoded.players[1].damageDealt == 125);
+  CHECK(decoded.players[5].position == Vector3{5, 0, 0});
+  CHECK(decoded.grenades[2].active);
+  CHECK(decoded.grenades[2].position == Vector3{1, 2, 3});
+
+  auto corrupt = packet;
+  corrupt[8] = 4;
+  CHECK_THROWS_AS(NetworkProtocol::decodeTeamSnapshot(corrupt), std::invalid_argument);
+  corrupt = packet;
+  corrupt[15] = static_cast<std::uint8_t>(SlotController::Human);
+  CHECK_THROWS_AS(NetworkProtocol::decodeTeamSnapshot(corrupt), std::invalid_argument);
+  corrupt = packet;
+  corrupt[9] = 30;
+  CHECK_THROWS_AS(NetworkProtocol::decodeTeamSnapshot(corrupt), std::invalid_argument);
+  corrupt = packet;
+  corrupt[44 + NetworkProtocol::kGameSnapshotPacketSize + 8] =
+      static_cast<std::uint8_t>(MatchPhase::Lobby);
+  CHECK_THROWS_AS(NetworkProtocol::decodeTeamSnapshot(corrupt), std::invalid_argument);
+  CHECK_THROWS_AS(NetworkProtocol::decodeTeamSnapshot(
+      std::span<const std::uint8_t>{packet.data(), packet.size() - 1}),
+      std::invalid_argument);
+}
+
+TEST_CASE("Team lobby snapshot contains no live players") {
+  TeamSnapshot snapshot;
+  snapshot.controllers[0] = SlotController::Human;
+  const auto decoded = NetworkProtocol::decodeTeamSnapshot(
+      NetworkProtocol::encodeTeamSnapshot(snapshot));
+  CHECK(decoded.phase == MatchPhase::Lobby);
+  snapshot.controllers[3] = SlotController::Bot;
+  CHECK_THROWS_AS(NetworkProtocol::encodeTeamSnapshot(snapshot), std::invalid_argument);
+}
 
 TEST_CASE("Client input encodes and decodes movement and aim") {
   const ClientInput input{
@@ -22,6 +81,9 @@ TEST_CASE("Client input encodes and decodes movement and aim") {
       .pitch = -0.4f,
       .firePressed = true,
       .reloadPressed = true,
+      .grenadePressed = true,
+      .crouch = true,
+      .jumpPressed = true,
   };
 
   const auto packet = NetworkProtocol::encodeClientInput(input);
@@ -34,6 +96,9 @@ TEST_CASE("Client input encodes and decodes movement and aim") {
   CHECK(decoded.pitch == doctest::Approx(input.pitch));
   CHECK(decoded.firePressed);
   CHECK(decoded.reloadPressed);
+  CHECK(decoded.grenadePressed);
+  CHECK(decoded.crouch);
+  CHECK(decoded.jumpPressed);
 }
 
 TEST_CASE("Client input rejects invalid values on encode and decode") {
@@ -59,6 +124,14 @@ TEST_CASE("Client input rejects invalid values on encode and decode") {
                   std::invalid_argument);
   packet = NetworkProtocol::encodeClientInput({});
   packet[25] = 2;
+  CHECK_THROWS_AS(NetworkProtocol::decodeClientInput(packet),
+                  std::invalid_argument);
+  packet = NetworkProtocol::encodeClientInput({});
+  packet[26] = 2;
+  CHECK_THROWS_AS(NetworkProtocol::decodeClientInput(packet),
+                  std::invalid_argument);
+  packet = NetworkProtocol::encodeClientInput({});
+  packet[27] = 4;
   CHECK_THROWS_AS(NetworkProtocol::decodeClientInput(packet),
                   std::invalid_argument);
 
@@ -94,10 +167,11 @@ TEST_CASE("Host game snapshot round-trips both players and match phase") {
   GameSnapshot snapshot{
       .phase = MatchPhase::InGame,
       .players = {{
-          PlayerSnapshot{1, Vector3{-4.0f, 1.7f, 2.5f}, 0.2f, -0.1f, 75, 100, 19, 30, true, 11},
-          PlayerSnapshot{2, Vector3{3.0f, 0.0f, -2.0f}, -1.1f, 0.3f, 0, 100, 30, 30},
+          PlayerSnapshot{1, Vector3{-4.0f, 1.7f, 2.5f}, 0.2f, -0.1f, 75, 100, 19, 30, true, 11, 42, 100},
+          PlayerSnapshot{2, Vector3{3.0f, 0.0f, -2.0f}, -1.1f, 0.3f, 0, 100, 30, 30, false, 0, 0, 100},
       }},
   };
+  snapshot.grenades[1] = {true, Vector3{2.0f, 3.0f, 4.0f}};
 
   const auto packet = NetworkProtocol::encodeGameSnapshot(snapshot);
   const auto decoded = NetworkProtocol::decodeGameSnapshot(packet);
@@ -113,15 +187,19 @@ TEST_CASE("Host game snapshot round-trips both players and match phase") {
   CHECK(decoded.players[0].maxAmmo == 30);
   CHECK(decoded.players[0].reloading);
   CHECK(decoded.players[0].shotsFired == 11);
+  CHECK(decoded.players[0].shield == 42);
+  CHECK(decoded.players[0].maxShield == 100);
   CHECK(decoded.players[1].playerId == 2);
   CHECK(decoded.players[1].health == 0);
   CHECK(decoded.players[1].maxHealth == 100);
+  CHECK(decoded.grenades[1].active);
+  CHECK(decoded.grenades[1].position == Vector3{2.0f, 3.0f, 4.0f});
 }
 
 TEST_CASE("Snapshot supports an empty player slot") {
   GameSnapshot snapshot;
   snapshot.players[0] =
-      PlayerSnapshot{1, Vector3{1.0f, 0.0f, 2.0f}, 0.0f, 0.0f, 100, 100, 30, 30};
+      PlayerSnapshot{1, Vector3{1.0f, 0.0f, 2.0f}, 0.0f, 0.0f, 100, 100, 30, 30, false, 0, 100, 100};
 
   const auto decoded =
       NetworkProtocol::decodeGameSnapshot(
@@ -134,24 +212,24 @@ TEST_CASE("Snapshot supports an empty player slot") {
 TEST_CASE("Game snapshots reject invalid player state") {
   GameSnapshot snapshot;
   snapshot.players[0] =
-      PlayerSnapshot{1, Vector3{}, 0.0f, 0.0f, 101, 100, 30, 30};
+      PlayerSnapshot{1, Vector3{}, 0.0f, 0.0f, 101, 100, 30, 30, false, 0, 100, 100};
   CHECK_THROWS_AS(NetworkProtocol::encodeGameSnapshot(snapshot),
                   std::invalid_argument);
 
   snapshot.players[0] =
-      PlayerSnapshot{1, Vector3{}, 0.0f, 0.0f, 100, 100, 30, 30};
+      PlayerSnapshot{1, Vector3{}, 0.0f, 0.0f, 100, 100, 30, 30, false, 0, 100, 100};
   snapshot.players[1] =
-      PlayerSnapshot{1, Vector3{}, 0.0f, 0.0f, 100, 100, 30, 30};
+      PlayerSnapshot{1, Vector3{}, 0.0f, 0.0f, 100, 100, 30, 30, false, 0, 100, 100};
   CHECK_THROWS_AS(NetworkProtocol::encodeGameSnapshot(snapshot),
                   std::invalid_argument);
 
   snapshot.players[1] =
       PlayerSnapshot{2, Vector3{std::numeric_limits<float>::infinity(), 0, 0},
-                     0.0f, 0.0f, 100, 100, 30, 30};
+                     0.0f, 0.0f, 100, 100, 30, 30, false, 0, 100, 100};
   CHECK_THROWS_AS(NetworkProtocol::encodeGameSnapshot(snapshot),
                   std::invalid_argument);
 
-  snapshot.players[1] = PlayerSnapshot{2, Vector3{}, 0.0f, 0.0f, 100, 100, 31, 30};
+  snapshot.players[1] = PlayerSnapshot{2, Vector3{}, 0.0f, 0.0f, 100, 100, 31, 30, false, 0, 100, 100};
   CHECK_THROWS_AS(NetworkProtocol::encodeGameSnapshot(snapshot),
                   std::invalid_argument);
 }
@@ -182,9 +260,13 @@ TEST_CASE("Game snapshots reject invalid wire phase, count, and health") {
                   std::invalid_argument);
 
   GameSnapshot snapshot;
-  snapshot.players[0] = PlayerSnapshot{1, Vector3{}, 0, 0, 100, 100, 30, 30};
+  snapshot.players[0] = PlayerSnapshot{1, Vector3{}, 0, 0, 100, 100, 30, 30, false, 0, 100, 100};
   packet = NetworkProtocol::encodeGameSnapshot(snapshot);
   packet[52] = 2;  // Reload flag is not boolean.
+  CHECK_THROWS_AS(NetworkProtocol::decodeGameSnapshot(packet),
+                  std::invalid_argument);
+  packet = NetworkProtocol::encodeGameSnapshot(snapshot);
+  packet[68] = 2;
   CHECK_THROWS_AS(NetworkProtocol::decodeGameSnapshot(packet),
                   std::invalid_argument);
 }

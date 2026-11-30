@@ -1,6 +1,7 @@
 #include "fireteam/NetworkProtocol.hpp"
 
 #include <bit>
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -9,9 +10,10 @@ namespace fireteam {
 namespace {
 
 constexpr std::array<std::uint8_t, 4> kMagic{'F', 'T', 'S', 'K'};
-constexpr std::uint8_t kVersion = 2;
+constexpr std::uint8_t kVersion = 6;
 constexpr std::uint8_t kClientInputType = 1;
 constexpr std::uint8_t kGameSnapshotType = 2;
+constexpr std::uint8_t kTeamSnapshotType = 3;
 constexpr float kMaxWorldCoordinate = 10000.0f;
 
 static_assert(sizeof(float) == sizeof(std::uint32_t));
@@ -97,7 +99,8 @@ void validatePlayer(const PlayerSnapshot& player) {
     if (player.position != Vector3{} || player.yaw != 0.0f ||
         player.pitch != 0.0f || player.health != 0 || player.maxHealth != 0 ||
         player.ammo != 0 || player.maxAmmo != 0 || player.reloading ||
-        player.shotsFired != 0) {
+        player.shotsFired != 0 || player.shield != 0 || player.maxShield != 0 ||
+        player.crouching || player.damageDealt != 0) {
       throw std::invalid_argument("Empty player slot must have zero state");
     }
     return;
@@ -108,7 +111,8 @@ void validatePlayer(const PlayerSnapshot& player) {
           PlayerInput{.yaw = player.yaw, .pitch = player.pitch}) ||
       player.maxHealth <= 0 || player.health < 0 ||
       player.health > player.maxHealth || player.maxAmmo <= 0 ||
-      player.ammo < 0 || player.ammo > player.maxAmmo) {
+      player.ammo < 0 || player.ammo > player.maxAmmo ||
+      player.maxShield <= 0 || player.shield < 0 || player.shield > player.maxShield) {
     throw std::invalid_argument("Player snapshot contains invalid state");
   }
 }
@@ -126,9 +130,66 @@ void validateSnapshot(const GameSnapshot& snapshot) {
   for (const auto& player : snapshot.players) {
     validatePlayer(player);
   }
+  for (const auto& grenade : snapshot.grenades) {
+    if (!validPosition(grenade.position) || (!grenade.active && grenade.position != Vector3{})) {
+      throw std::invalid_argument("Grenade snapshot contains invalid state");
+    }
+  }
   if (snapshot.players[0].playerId != 0 &&
       snapshot.players[0].playerId == snapshot.players[1].playerId) {
     throw std::invalid_argument("Player snapshot IDs must be unique");
+  }
+}
+
+void validateTeamSnapshot(const TeamSnapshot& snapshot) {
+  if (snapshot.localSlot >= TeamLobby::kTeamSize ||
+      snapshot.controllers[snapshot.localSlot] != SlotController::Human ||
+      snapshot.controllers[0] != SlotController::Human) {
+    throw std::invalid_argument("Invalid team snapshot local slot");
+  }
+  if (snapshot.scores[0] > 30 || snapshot.scores[1] > 30 ||
+      (snapshot.scores[0] == 30 && snapshot.scores[1] == 30)) {
+    throw std::invalid_argument("Invalid team score");
+  }
+  const bool finished = snapshot.scores[0] == 30 || snapshot.scores[1] == 30;
+  if ((snapshot.phase == MatchPhase::MatchOver) != finished ||
+      (snapshot.phase == MatchPhase::Lobby &&
+       (snapshot.scores[0] != 0 || snapshot.scores[1] != 0))) {
+    throw std::invalid_argument("Team score does not match phase");
+  }
+  if (snapshot.phase != MatchPhase::Lobby && snapshot.phase != MatchPhase::InGame &&
+      snapshot.phase != MatchPhase::MatchOver) {
+    throw std::invalid_argument("Invalid team phase");
+  }
+  for (std::size_t i = 0; i < TeamLobby::kSlotCount; ++i) {
+    const auto controller = snapshot.controllers[i];
+    if (controller != SlotController::Empty && controller != SlotController::Human &&
+        controller != SlotController::Bot) {
+      throw std::invalid_argument("Invalid team controller");
+    }
+    if ((i >= TeamLobby::kTeamSize && controller == SlotController::Human) ||
+        (snapshot.phase == MatchPhase::Lobby && controller == SlotController::Bot) ||
+        (snapshot.phase == MatchPhase::InGame && controller == SlotController::Empty) ||
+        (snapshot.phase != MatchPhase::Lobby && i >= TeamLobby::kTeamSize &&
+         controller != SlotController::Bot)) {
+      throw std::invalid_argument("Invalid team roster");
+    }
+    const auto& player = snapshot.players[i];
+    if ((snapshot.phase == MatchPhase::Lobby && player.playerId != 0) ||
+        (snapshot.phase != MatchPhase::Lobby &&
+         (player.playerId != i + 1 || player.maxHealth != 100 || player.maxShield != 100))) {
+      throw std::invalid_argument("Invalid team player slot");
+    }
+    const float remaining = snapshot.respawnRemaining[i];
+    if (!std::isfinite(remaining) || remaining < 0.0f || remaining > 10.0f ||
+        (player.health > 0 && remaining != 0.0f) ||
+        (snapshot.phase == MatchPhase::Lobby && remaining != 0.0f) ||
+        (snapshot.phase != MatchPhase::Lobby && player.health == 0 && remaining <= 0.0f)) {
+      throw std::invalid_argument("Invalid team respawn timer");
+    }
+    if (snapshot.phase == MatchPhase::Lobby && snapshot.grenades[i].active) {
+      throw std::invalid_argument("Lobby cannot contain active grenades");
+    }
   }
 }
 
@@ -146,14 +207,16 @@ NetworkProtocol::encodeClientInput(const ClientInput& input) {
   writeFloat(packet, 20, input.pitch);
   packet[24] = input.firePressed ? 1 : 0;
   packet[25] = input.reloadPressed ? 1 : 0;
+  packet[26] = input.grenadePressed ? 1 : 0;
+  packet[27] = (input.crouch ? 1 : 0) | (input.jumpPressed ? 2 : 0);
   return packet;
 }
 
 ClientInput NetworkProtocol::decodeClientInput(
     std::span<const std::uint8_t> packet) {
   validateHeader(packet, kClientInputPacketSize, kClientInputType);
-  if (packet[24] > 1 || packet[25] > 1 || packet[26] != 0 ||
-      packet[27] != 0) {
+  if (packet[24] > 1 || packet[25] > 1 || packet[26] > 1 ||
+      packet[27] > 3) {
     throw std::invalid_argument("Client input has invalid button data");
   }
 
@@ -164,6 +227,9 @@ ClientInput NetworkProtocol::decodeClientInput(
       .pitch = readFloat(packet, 20),
       .firePressed = packet[24] != 0,
       .reloadPressed = packet[25] != 0,
+      .grenadePressed = packet[26] != 0,
+      .crouch = (packet[27] & 1) != 0,
+      .jumpPressed = (packet[27] & 2) != 0,
   };
   validateInput(input);
   return input;
@@ -192,7 +258,18 @@ NetworkProtocol::encodeGameSnapshot(const GameSnapshot& snapshot) {
     writeI32(packet, offset + 36, player.maxAmmo);
     writeU32(packet, offset + 40, player.reloading ? 1 : 0);
     writeU32(packet, offset + 44, player.shotsFired);
-    offset += 48;
+    writeI32(packet, offset + 48, player.shield);
+    writeI32(packet, offset + 52, player.maxShield);
+    writeU32(packet, offset + 56, player.crouching ? 1 : 0);
+    writeU32(packet, offset + 60, player.damageDealt);
+    offset += 64;
+  }
+  for (const auto& grenade : snapshot.grenades) {
+    writeU32(packet, offset, grenade.active ? 1 : 0);
+    writeFloat(packet, offset + 4, grenade.position.x);
+    writeFloat(packet, offset + 8, grenade.position.y);
+    writeFloat(packet, offset + 12, grenade.position.z);
+    offset += 16;
   }
   return packet;
 }
@@ -239,10 +316,81 @@ GameSnapshot NetworkProtocol::decodeGameSnapshot(
     }
     player.reloading = reloading != 0;
     player.shotsFired = readU32(packet, offset + 44);
-    offset += 48;
+    player.shield = readI32(packet, offset + 48);
+    player.maxShield = readI32(packet, offset + 52);
+    const auto crouching = readU32(packet, offset + 56);
+    if (crouching > 1) {
+      throw std::invalid_argument("Player snapshot has invalid crouch state");
+    }
+    player.crouching = crouching != 0;
+    player.damageDealt = readU32(packet, offset + 60);
+    offset += 64;
+  }
+  for (auto& grenade : snapshot.grenades) {
+    const auto active = readU32(packet, offset);
+    if (active > 1) {
+      throw std::invalid_argument("Grenade snapshot has invalid active state");
+    }
+    grenade.active = active != 0;
+    grenade.position = {readFloat(packet, offset + 4), readFloat(packet, offset + 8),
+                        readFloat(packet, offset + 12)};
+    offset += 16;
   }
 
   validateSnapshot(snapshot);
+  return snapshot;
+}
+
+std::array<std::uint8_t, NetworkProtocol::kTeamSnapshotPacketSize>
+NetworkProtocol::encodeTeamSnapshot(const TeamSnapshot& snapshot) {
+  validateTeamSnapshot(snapshot);
+  std::array<std::uint8_t, kTeamSnapshotPacketSize> packet{};
+  writeHeader(packet, kTeamSnapshotType);
+  packet[8] = snapshot.localSlot;
+  packet[9] = snapshot.scores[0];
+  packet[10] = snapshot.scores[1];
+  for (std::size_t i = 0; i < TeamLobby::kSlotCount; ++i) {
+    packet[12 + i] = static_cast<std::uint8_t>(snapshot.controllers[i]);
+    writeFloat(packet, 20 + i * 4, snapshot.respawnRemaining[i]);
+  }
+  for (std::size_t pair = 0; pair < 3; ++pair) {
+    GameSnapshot slice;
+    slice.phase = snapshot.phase;
+    for (std::size_t j = 0; j < 2; ++j) {
+      slice.players[j] = snapshot.players[pair * 2 + j];
+      slice.grenades[j] = snapshot.grenades[pair * 2 + j];
+    }
+    const auto encoded = encodeGameSnapshot(slice);
+    std::copy(encoded.begin(), encoded.end(), packet.begin() + 44 + pair * encoded.size());
+  }
+  return packet;
+}
+
+TeamSnapshot NetworkProtocol::decodeTeamSnapshot(std::span<const std::uint8_t> packet) {
+  validateHeader(packet, kTeamSnapshotPacketSize, kTeamSnapshotType);
+  if (packet[11] != 0 || packet[18] != 0 || packet[19] != 0) {
+    throw std::invalid_argument("Invalid team snapshot reserved bytes");
+  }
+  TeamSnapshot snapshot;
+  snapshot.localSlot = packet[8];
+  snapshot.scores = {packet[9], packet[10]};
+  for (std::size_t i = 0; i < TeamLobby::kSlotCount; ++i) {
+    snapshot.controllers[i] = static_cast<SlotController>(packet[12 + i]);
+    snapshot.respawnRemaining[i] = readFloat(packet, 20 + i * 4);
+  }
+  for (std::size_t pair = 0; pair < 3; ++pair) {
+    const auto slice = decodeGameSnapshot(
+        packet.subspan(44 + pair * kGameSnapshotPacketSize, kGameSnapshotPacketSize));
+    if (pair == 0) snapshot.phase = slice.phase;
+    if (slice.phase != snapshot.phase) {
+      throw std::invalid_argument("Inconsistent team snapshot phase");
+    }
+    for (std::size_t j = 0; j < 2; ++j) {
+      snapshot.players[pair * 2 + j] = slice.players[j];
+      snapshot.grenades[pair * 2 + j] = slice.grenades[j];
+    }
+  }
+  validateTeamSnapshot(snapshot);
   return snapshot;
 }
 

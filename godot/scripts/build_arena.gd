@@ -77,6 +77,8 @@ const VERTS := [
 const WALL_H := 4.5      # perimeter wall height (m)
 const WALL_T := 0.45     # perimeter wall thickness (m)
 
+@export var show_qa_mannequins := true
+
 var _mat := {}            # name -> Material cache
 var _sun: DirectionalLight3D
 var _cam: Camera3D
@@ -96,7 +98,8 @@ func _ready() -> void:
 	_build_spawns()
 	_build_obstacles()
 	_build_outer_trees()
-	_build_test_humans()
+	if show_qa_mannequins:
+		_build_test_humans()
 	_build_lighting()
 	_setup_camera()
 	_apply_preset()
@@ -1191,7 +1194,7 @@ func _apply_preset() -> void:
 	var args := OS.get_cmdline_user_args()
 	var perf := false
 	var pi := args.find("--preset")
-	if pi != -1 and pi + 1 < args.size() and args[pi + 1] == "performance":
+	if OS.has_feature("web") or (pi != -1 and pi + 1 < args.size() and args[pi + 1] == "performance"):
 		perf = true
 	var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
 	if perf:
@@ -1205,6 +1208,9 @@ func _apply_preset() -> void:
 			e.ssao_enabled = false
 			e.glow_enabled = false
 		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+		if OS.has_feature("web"):
+			if _sun:
+				_sun.shadow_enabled = false
 		print("GRAPHICS_PRESET: performance")
 	else:
 		get_viewport().msaa_3d = Viewport.MSAA_4X

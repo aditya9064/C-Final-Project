@@ -7,11 +7,14 @@ var joined_once := false
 var rematched := false
 var frames := 0
 var match_end_frame := 0
+var grenade_requested := false
+var grenade_seen := false
 
 func _initialize() -> void:
 	call_deferred("_run")
 
 func _run() -> void:
+	load("res://tests/test_floor.gd").add_floor(root)
 	var args := OS.get_cmdline_user_args()
 	is_host = "--test-host" in args
 	session = FireteamSession.new()
@@ -46,6 +49,7 @@ func _physics_process(_delta: float) -> bool:
 	var state := session.get_state()
 	if state.phase == 1:
 		joined_once = true
+		grenade_seen = grenade_seen or state.grenades[1].active
 		if is_host:
 			session.set_input(0, 0, 0, 0, false)
 		elif rematched:
@@ -60,8 +64,14 @@ func _physics_process(_delta: float) -> bool:
 			var moved: bool = state.players[1].position.z < -2
 			var direction: Vector3 = state.players[0].position - state.players[1].position
 			var yaw := atan2(direction.x, -direction.z) if moved else 0.0
-			session.set_input(0, 0 if moved else 1, yaw, 0, moved and frames % 24 == 0)
+			var throw := not grenade_requested
+			session.set_input(0, 0 if moved else 1, yaw, 0, moved and frames % 24 == 0, false, throw)
+			grenade_requested = true
 	if state.phase == 2:
+		if not grenade_seen:
+			push_error("Client grenade was not observed on both peers")
+			quit(1)
+			return false
 		if state.winner_id != 2 or state.players[0].health != 0:
 			push_error("Incorrect match result")
 			quit(1)

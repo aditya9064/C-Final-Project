@@ -5,10 +5,10 @@
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-blue.svg)
 ![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
 
-A scoped 3D first-person shooter for two players on a local network — built
+A scoped 3D first-person shooter for friends on a local network — built
 as our CSC2210 (Procedural and Object-Oriented C++) final project. Explore a
 compact arena, aim and move from a first-person camera, and compete with a
-hitscan rifle. Bots, grenades, and larger matches are optional stretch goals.
+hitscan rifle. Play the original duel or a 3v3 match with bot-filled teams.
 
 > **Course:** CSC2210 Procedural and Object-Oriented C++ — Dr. Chibuzo Ukegbu
 > **Team:** Aditya Miriyala, Khushal Lingamaneni, Koushik Cherukuri
@@ -34,8 +34,12 @@ hitscan rifle. Bots, grenades, and larger matches are optional stretch goals.
 is a playable two-player match in one compact arena: first-person movement
 and mouse-look, one hitscan rifle, 3D hit detection, health, elimination,
 and a match result. The host owns authoritative match state; ENet carries
-the messages between instances. A 5v5 mode, bots, grenades, and extra maps
-are stretch goals, not prerequisites for a complete project.
+the messages between instances. A 5v5 mode and extra maps are stretch goals,
+not prerequisites for a complete project. An additional 3v3 LAN mode supports
+the host and up to two friends against three bots. Its waiting lobby lets the
+host start early, filling open allied slots with bots; late friends replace
+those bots. A local browser prototype is available; public hosting and
+internet play are not yet implemented or verified.
 
 Full project rationale, scope, and design justification are in the
 [project proposal](docs/proposal.md) ([PDF](docs/proposal.pdf)).
@@ -46,15 +50,17 @@ Full project rationale, scope, and design justification are in the
 - Real-time networked gameplay for two human players over LAN via ENet
 - 3D first-person movement and mouse-look in one compact arena
 - One hitscan rifle, 3D hit detection, health and elimination
+- 100 shield and 100 health per player; shield absorbs damage first
 - Host-authoritative match result, replicated to both players
+- Separate solo match against one patrol-and-engage bot
+- 3v3 LAN lobby, host-controlled start, bots, late joining and rematches
+- Team score to 30, 10-second respawns, and no team-mode friendly fire
+- Host-authoritative thrown grenades with physics, blast falloff, and cover
 - Clean OOP structure: polymorphic `Entity` hierarchy, RAII-wrapped
   networking, explicit `GameState` state machine
 
 ### Stretch goals
-- AI-controlled bots filling empty lobby slots (scaling toward 5v5)
-- Grenade/explosive weapon with real projectile physics (gravity, bounce,
-  blast radius)
-- Full 5v5 scale, HUD polish, sound, multiple maps
+- Public hosting, HUD polish, sound, multiple maps
 
 ## Demo
 
@@ -82,25 +88,16 @@ classDiagram
         +fire()
     }
     class Bot {
-        +AIState state
-        +decide()
-    }
-    class Projectile {
-        +Vector3 velocity
-        +applyPhysics()
+        +think()
     }
     class Weapon {
         <<abstract>>
         +fire()
     }
     class Rifle
-    class Grenade
-
     Entity <|-- Player
-    Entity <|-- Bot
-    Entity <|-- Projectile
+    Bot ..> Player : controls in solo mode
     Weapon <|-- Rifle
-    Weapon <|-- Grenade
     Player "1" *-- "1" Weapon : has-a (composition)
 
     class NetworkManager {
@@ -247,22 +244,76 @@ cmake --build build --config Release --parallel
 <godot> --path godot -- --join 127.0.0.1 --port 27770
 ```
 
-The default scene has host/join controls, first-person WASD/mouse input,
+The default scene has host/join and Solo vs bot controls, first-person WASD/mouse input,
 host-side arena collision, replicated players, health, match state, and a
 host rematch control. The local soldier is hidden in first person and the
 remote player uses a supplied teal or orange soldier model. An animated
 first-person arms-and-weapon model follows the camera; click plays its fire
-animation and R reloads. The HUD, adapted from Koushik's PR #20,
-shows replicated health, team, phase, winner, and a crosshair. These visuals
+animation, hold right-click to aim through the iron sights, R reloads, G throws a grenade,
+Space jumps, and holding C or Ctrl crouches.
+Confirmed shots show short-lived cosmetic tracers, and grenades have a brief
+explosion effect. The HUD, adapted from Koushik's PR #20,
+shows replicated health, team, phase, winner, a crosshair, and confirmed damage
+dealt to opponents. These visuals
 now accompany host-authoritative rifle fire. The rifle has a 30-round magazine,
 a two-second reload with unlimited spare ammunition, and a 0.25-second shot
-cooldown. Koushik's rigged versions of the soldiers play idle or jogging
-animations based on replicated position changes;
-combat animations are not networked. Asset attribution and license
+cooldown. Players have 100 shield and 100 health; shield does not regenerate
+before a new match. Remote soldiers carry rifles and play movement, firing,
+and reload animations based on replicated state. Crouch transitions smoothly
+but still uses a compressed model rather than a dedicated crouch animation. Asset attribution and license
 details are in [the Godot integration guide](godot/cpp/README.md). The older
 raylib smoke test is preserved behind
 `-DFIRETEAM_BUILD_LEGACY_SMOKE=ON`; core-only tests can use
 `-DFIRETEAM_BUILD_GODOT=OFF`.
+
+For 3v3, choose **Switch to 3v3** from the main menu. Select **Solo 3v3**
+to play with bots, or **Host** to open a lobby. Friends select **Switch to
+3v3**, enter the host's LAN IP and port, then select **Join**. The host
+selects **Start match (host)** when ready; empty allied slots become bots,
+and up to two friends can join later by replacing them. Esc opens the menu
+and lets the host start a rematch after the first team reaches 30 eliminations.
+Players respawn after 10 seconds with full health and shield. Team-mode
+grenades do not damage allies or the thrower. Bots fire, reload and throw
+grenades, but use simple waypoints rather than full pathfinding. LAN play requires matching
+builds and UDP access; separate computers and internet play are not yet
+verified.
+
+### Local browser prototype
+
+The browser prototype uses the same arena and an authoritative native C++
+match running in a separate headless Godot process. The first player to join
+controls match start and rematch; up to two others can join, including after
+the match starts. Empty allied slots are bots. If the first player leaves, the
+room closes for everyone and resets.
+
+Build the native extension as above, install the Godot 4.7 Web export
+templates, and install Node.js 18 or newer. From the repository root:
+
+```bash
+mkdir -p build-web
+<godot> --headless --path godot --editor --import --quit
+<godot> --headless --path godot --export-release Web ../build-web/index.html
+```
+
+In two separate terminals, run:
+
+```bash
+<godot> --headless --path godot res://scenes/web_host.tscn
+node web/serve.mjs
+```
+
+Open `http://127.0.0.1:8080` in a desktop browser. Select **Join**; the first
+player selects **Start match**, then click outside the menu to capture the
+mouse. The exported assets currently download approximately 190 MB.
+The browser version disables dynamic sun shadows for performance and sends
+match snapshots about 30 times per second. It remains server-authoritative
+without client-side movement prediction, and frame rate varies by device.
+
+Both servers deliberately listen on localhost only. This is a local development
+prototype, **not a public website**: deployment still requires a host, HTTPS and
+secure WebSocket proxying, internet and cross-browser testing, and review of
+asset distribution rights and public-facing security. No accounts or
+matchmaking are provided.
 
 ## Project structure
 

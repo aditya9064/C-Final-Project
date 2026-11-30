@@ -1,6 +1,7 @@
 #include "fireteam/NetworkManager.hpp"
 
 #include <stdexcept>
+#include <limits>
 #include <string>
 #include <utility>
 
@@ -62,6 +63,8 @@ NetworkManager& NetworkManager::operator=(NetworkManager&& other) noexcept {
     serverPeer_ = std::exchange(other.serverPeer_, nullptr);
     isServer_ = other.isServer_;
     port_ = other.port_;
+    peerIds_ = std::move(other.peerIds_);
+    nextPeerId_ = other.nextPeerId_;
   }
   return *this;
 }
@@ -143,6 +146,26 @@ void NetworkManager::sendToServer(std::span<const std::uint8_t> payload,
   }
 }
 
+void NetworkManager::sendToPeer(std::uint64_t peerId,
+                               std::span<const std::uint8_t> payload,
+                               bool reliable) {
+  requireHost();
+  if (!isServer_) {
+    throw std::logic_error("Only a server can send to a peer");
+  }
+  for (const auto& [peer, id] : peerIds_) {
+    if (id == peerId && peer->state == ENET_PEER_STATE_CONNECTED) {
+      ENetPacket* packet = makePacket(payload, reliable);
+      if (enet_peer_send(peer, 0, packet) < 0) {
+        enet_packet_destroy(packet);
+        throw std::runtime_error("Failed to queue ENet packet");
+      }
+      return;
+    }
+  }
+  throw std::invalid_argument("Peer is not connected");
+}
+
 std::optional<NetworkEvent> NetworkManager::pollEvent(std::uint32_t timeoutMs) {
   requireHost();
   ENetEvent event{};
@@ -155,19 +178,37 @@ std::optional<NetworkEvent> NetworkManager::pollEvent(std::uint32_t timeoutMs) {
   }
 
   switch (event.type) {
-    case ENET_EVENT_TYPE_CONNECT:
-      return NetworkEvent{NetworkEventType::Connected, {}};
+    case ENET_EVENT_TYPE_CONNECT: {
+      if (nextPeerId_ == std::numeric_limits<std::uint64_t>::max()) {
+        enet_peer_disconnect_now(event.peer, 0);
+        throw std::overflow_error("Network peer IDs exhausted");
+      }
+      const auto peerId = isServer_ ? nextPeerId_++ : std::uint64_t{1};
+      peerIds_[event.peer] = peerId;
+      return NetworkEvent{NetworkEventType::Connected, {}, peerId};
+    }
 
-    case ENET_EVENT_TYPE_DISCONNECT:
+    case ENET_EVENT_TYPE_DISCONNECT: {
+      const auto peer = peerIds_.find(event.peer);
+      // ENet can report a failed connection without a preceding connect.
+      const auto peerId = peer == peerIds_.end() ? 0 : peer->second;
+      if (peer != peerIds_.end()) {
+        peerIds_.erase(peer);
+      }
       if (event.peer == serverPeer_) {
         serverPeer_ = nullptr;
       }
-      return NetworkEvent{NetworkEventType::Disconnected, {}};
+      return NetworkEvent{NetworkEventType::Disconnected, {}, peerId};
+    }
 
     case ENET_EVENT_TYPE_RECEIVE: {
       std::unique_ptr<ENetPacket, decltype(&enet_packet_destroy)> packet{
           event.packet, &enet_packet_destroy};
-      NetworkEvent received{NetworkEventType::PacketReceived, {}};
+      const auto peer = peerIds_.find(event.peer);
+      if (peer == peerIds_.end()) {
+        throw std::runtime_error("Received packet from an unknown peer");
+      }
+      NetworkEvent received{NetworkEventType::PacketReceived, {}, peer->second};
       if (packet->dataLength > 0) {
         received.payload.assign(packet->data,
                                 packet->data + packet->dataLength);
@@ -201,7 +242,24 @@ void NetworkManager::disconnect() {
     }
   }
   serverPeer_ = nullptr;
+  peerIds_.clear();
   enet_host_flush(host_.get());
+}
+
+void NetworkManager::disconnectPeer(std::uint64_t peerId) {
+  requireHost();
+  if (!isServer_) {
+    throw std::logic_error("Only a server can disconnect a peer");
+  }
+  for (auto it = peerIds_.begin(); it != peerIds_.end(); ++it) {
+    if (it->second == peerId) {
+      enet_peer_disconnect_now(it->first, 0);
+      peerIds_.erase(it);
+      enet_host_flush(host_.get());
+      return;
+    }
+  }
+  throw std::invalid_argument("Peer is not connected");
 }
 
 }  // namespace fireteam

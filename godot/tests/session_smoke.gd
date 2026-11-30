@@ -29,6 +29,7 @@ func _cooldown() -> void:
 		await physics_frame
 
 func _run() -> void:
+	load("res://tests/test_floor.gd").add_floor(root)
 	var host := FireteamSession.new()
 	var client := FireteamSession.new()
 	root.add_child(host)
@@ -67,10 +68,10 @@ func _run() -> void:
 	_check(host.get_state().players[1].health == 100, "Shots aimed above a player must miss")
 	await _cooldown()
 	await _shoot(host, PI / 2)
-	await _wait_for(func(): return client.get_state().players[1].health == 75, "host hit replicated to client")
+	await _wait_for(func(): return client.get_state().players[1].shield == 75, "host hit replicated to client")
 	await _shoot(client, -PI / 2)
-	await _wait_for(func(): return host.get_state().players[0].health == 75, "client hit resolved by host")
-	for _shot in range(3):
+	await _wait_for(func(): return host.get_state().players[0].shield == 75, "client hit resolved by host")
+	for _shot in range(7):
 		await _cooldown()
 		await _shoot(host, PI / 2)
 	await _wait_for(func(): return client.get_state().phase == 2, "shooting produces a match result")
@@ -78,6 +79,14 @@ func _run() -> void:
 	_check(host.restart_match(), "Combat rematch failed")
 	await _wait_for(func(): return client.get_state().phase == 1, "combat rematch")
 	_check(client.get_state().players[0].ammo == 30, "Rematch must reset ammunition")
+	host.set_input(0, 0, PI / 2, 0, false, false, true)
+	client.set_input(0, 0, -PI / 2, 0, false, false, true)
+	await _wait_for(func(): return client.get_state().grenades[0].active and client.get_state().grenades[1].active,
+		"host and client grenades replicated")
+	await _wait_for(func(): return not client.get_state().grenades[0].active and not client.get_state().grenades[1].active,
+		"grenade fuses")
+	_check(host.get_state().players[0].health == 100 and host.get_state().players[1].health == 100,
+		"Distant grenades must not damage either player")
 	wall.collision_layer = 1
 	await physics_frame
 
@@ -95,7 +104,7 @@ func _run() -> void:
 		return client.get_state().players[1].position.distance_to(host.get_state().players[1].position) < 0.01,
 		"replicated positions")
 
-	_check(host.damage_player(2, 100), "Host combat API failed")
+	_check(host.damage_player(2, 200), "Host combat API failed")
 	await _wait_for(func(): return client.get_state().phase == 2, "replicated match end")
 	_check(client.get_state().winner_id == 1, "Wrong replicated winner")
 	_check(host.restart_match(), "Rematch failed")
@@ -109,6 +118,25 @@ func _run() -> void:
 	_check(client.get_state().players[1].health == 100, "Reconnect did not reset health")
 	_check(client.get_state().players[1].position.distance_to(Vector3(18, 0, 0)) < 0.01, "Reconnect did not reset spawn")
 	client.stop_game()
+	host.stop_game()
+	_check(host.host_solo(), "Solo match failed to start")
+	_check(host.get_state().solo and host.get_state().phase == 1, "Solo match must start with a bot")
+	for _frame in range(60):
+		await physics_frame
+	_check(host.get_state().players[1].shots_fired == 0, "Bot must not fire through cover")
+	_check(host.get_state().players[1].position.distance_to(Vector3(18, 0, 0)) > 0.1,
+		"Bot must patrol when the player is hidden")
+	combat._explode(Vector3(-15, 1, 0))
+	_check(host.get_state().players[0].health == 100, "Cover must block grenade blasts")
+	host.set_input(0, 0, PI / 2, 0, false, false, true)
+	await _wait_for(func(): return host.get_state().grenades[0].active, "solo grenade")
+	combat.grenades[0].freeze = true
+	combat.grenades[0].global_position = Vector3(-18, 1, 3)
+	await _wait_for(func(): return not host.get_state().grenades[0].active, "solo grenade explosion")
+	_check(host.get_state().players[0].shield < 100, "Grenade fuse must apply nearby blast damage")
+	wall.collision_layer = 0
+	var shield_after_blast: int = host.get_state().players[0].shield
+	await _wait_for(func(): return host.get_state().players[0].shield < shield_after_blast, "bot hits visible player")
 	host.stop_game()
 	host.free()
 	client.free()

@@ -1,4 +1,5 @@
 #include "fireteam_session.hpp"
+#include "player_stance.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -34,14 +35,21 @@ std::uint16_t validate_port(int port, bool allowZero) {
 void FireteamSession::_bind_methods() {
   using namespace godot;
   ClassDB::bind_method(D_METHOD("host_game", "port"), &FireteamSession::host_game);
+  ClassDB::bind_method(D_METHOD("host_solo"), &FireteamSession::host_solo);
   ClassDB::bind_method(D_METHOD("join_game", "address", "port"),
                        &FireteamSession::join_game);
   ClassDB::bind_method(D_METHOD("stop_game"), &FireteamSession::stop_game);
-  ClassDB::bind_method(D_METHOD("set_input", "move_x", "move_z", "yaw", "pitch", "fire", "reload"),
-                       &FireteamSession::set_input, DEFVAL(false));
-  ClassDB::bind_method(D_METHOD("damage_player", "player_id", "amount"),
-                       &FireteamSession::damage_player);
+  ClassDB::bind_method(D_METHOD("set_input", "move_x", "move_z", "yaw", "pitch", "fire", "reload", "grenade", "crouch", "jump"),
+                       &FireteamSession::set_input, DEFVAL(false), DEFVAL(false), DEFVAL(false), DEFVAL(false));
+  ClassDB::bind_method(D_METHOD("damage_player", "player_id", "amount", "attacker_id"),
+                       &FireteamSession::damage_player, DEFVAL(0));
+  ClassDB::bind_method(D_METHOD("damage_blast", "first_damage", "second_damage", "attacker_id"),
+                       &FireteamSession::damage_blast, DEFVAL(0));
+  ClassDB::bind_method(D_METHOD("set_grenade_state", "player_id", "active", "position"),
+                       &FireteamSession::set_grenade_state);
   ClassDB::bind_method(D_METHOD("restart_match"), &FireteamSession::restart_match);
+  ClassDB::bind_method(D_METHOD("set_bot_target_visible", "visible"),
+                       &FireteamSession::set_bot_target_visible);
   ClassDB::bind_method(D_METHOD("get_state"), &FireteamSession::get_state);
   ADD_SIGNAL(MethodInfo("session_error", PropertyInfo(Variant::STRING, "message")));
   ADD_SIGNAL(MethodInfo("fire_requested", PropertyInfo(Variant::INT, "player_id")));
@@ -50,6 +58,9 @@ void FireteamSession::_bind_methods() {
                         PropertyInfo(Variant::FLOAT, "pitch"),
                         PropertyInfo(Variant::INT, "damage"),
                         PropertyInfo(Variant::FLOAT, "range")));
+  ADD_SIGNAL(MethodInfo("grenade_thrown", PropertyInfo(Variant::INT, "player_id"),
+                        PropertyInfo(Variant::FLOAT, "yaw"),
+                        PropertyInfo(Variant::FLOAT, "pitch")));
 }
 
 void FireteamSession::_ready() {
@@ -68,6 +79,7 @@ void FireteamSession::_ready() {
     collision->set_shape(shape);
     collision->set_position({0, 0.9, 0});
     body->add_child(collision);
+    collisions_[i] = collision;
 
     godot::Ref<godot::CapsuleMesh> mesh;
     mesh.instantiate();
@@ -87,11 +99,19 @@ void FireteamSession::_ready() {
   session_.setCollisionResolver([this](std::uint32_t id, Vector3 position) {
     return resolve_collision(id, position);
   });
+  session_.setStandResolver([this](std::uint32_t id, Vector3 position) {
+    auto* body = bodies_.at(id - 1);
+    body->set_position(to_godot(position));
+    return has_standing_clearance(body);
+  });
   session_.setFireHandler([this](std::uint32_t id, float yaw, float pitch,
                                  int damage, float range) {
     synchronize_bodies();
     emit_signal("shot_fired", static_cast<int>(id), yaw, pitch, damage, range);
     emit_signal("fire_requested", static_cast<int>(id));
+  });
+  session_.setGrenadeHandler([this](std::uint32_t id, float yaw, float pitch) {
+    emit_signal("grenade_thrown", static_cast<int>(id), yaw, pitch);
   });
   set_physics_process(true);
 }
@@ -104,6 +124,17 @@ void FireteamSession::report_error(const std::exception& error) {
 bool FireteamSession::host_game(int port) {
   try {
     session_.host(validate_port(port, true));
+    synchronize_bodies();
+    return true;
+  } catch (const std::exception& error) {
+    report_error(error);
+    return false;
+  }
+}
+
+bool FireteamSession::host_solo() {
+  try {
+    session_.hostSolo();
     synchronize_bodies();
     return true;
   } catch (const std::exception& error) {
@@ -128,10 +159,10 @@ void FireteamSession::stop_game() {
 }
 
 bool FireteamSession::set_input(double moveX, double moveZ, double yaw,
-                                double pitch, bool fire, bool reload) {
+                                double pitch, bool fire, bool reload, bool grenade, bool crouch, bool jump) {
   try {
     session_.submitInput({static_cast<float>(moveX), static_cast<float>(moveZ),
-                          static_cast<float>(yaw), static_cast<float>(pitch), fire, reload});
+                          static_cast<float>(yaw), static_cast<float>(pitch), fire, reload, grenade, crouch, jump});
     return true;
   } catch (const std::exception& error) {
     report_error(error);
@@ -139,12 +170,38 @@ bool FireteamSession::set_input(double moveX, double moveZ, double yaw,
   }
 }
 
-bool FireteamSession::damage_player(int playerId, int amount) {
+bool FireteamSession::damage_blast(int firstDamage, int secondDamage, int attackerId) {
+  try {
+    if (attackerId < 0 || attackerId > 2) throw std::invalid_argument("Invalid attacker ID");
+    session_.applyBlast(firstDamage, secondDamage, static_cast<std::uint32_t>(attackerId));
+    return true;
+  } catch (const std::exception& error) {
+    report_error(error);
+    return false;
+  }
+}
+
+bool FireteamSession::set_grenade_state(int playerId, bool active, godot::Vector3 position) {
   try {
     if (playerId < 1 || playerId > 2) {
       throw std::invalid_argument("Player ID must be 1 or 2");
     }
-    session_.applyDamage(static_cast<std::uint32_t>(playerId), amount);
+    session_.setGrenadeState(static_cast<std::uint32_t>(playerId), active,
+                             from_godot(position));
+    return true;
+  } catch (const std::exception& error) {
+    report_error(error);
+    return false;
+  }
+}
+
+bool FireteamSession::damage_player(int playerId, int amount, int attackerId) {
+  try {
+    if (playerId < 1 || playerId > 2 || attackerId < 0 || attackerId > 2) {
+      throw std::invalid_argument("Player ID must be 1 or 2");
+    }
+    session_.applyDamage(static_cast<std::uint32_t>(playerId), amount,
+                         static_cast<std::uint32_t>(attackerId));
     return true;
   } catch (const std::exception& error) {
     report_error(error);
@@ -163,6 +220,10 @@ bool FireteamSession::restart_match() {
   }
 }
 
+void FireteamSession::set_bot_target_visible(bool visible) {
+  session_.setBotTargetVisible(visible);
+}
+
 godot::Dictionary FireteamSession::get_state() const {
   const auto snapshot = session_.snapshot();
   godot::Dictionary result;
@@ -171,6 +232,7 @@ godot::Dictionary FireteamSession::get_state() const {
   result["host"] = session_.isHost();
   result["active"] = session_.active();
   result["connected"] = session_.connected();
+  result["solo"] = session_.solo();
   result["phase"] = static_cast<int>(snapshot.phase);
   result["winner_id"] = static_cast<int>(session_.winnerId());
   godot::Array players;
@@ -186,15 +248,29 @@ godot::Dictionary FireteamSession::get_state() const {
     entry["max_ammo"] = player.maxAmmo;
     entry["reloading"] = player.reloading;
     entry["shots_fired"] = static_cast<std::int64_t>(player.shotsFired);
+    entry["shield"] = player.shield;
+    entry["max_shield"] = player.maxShield;
+    entry["crouching"] = player.crouching;
+    entry["damage_dealt"] = static_cast<std::int64_t>(player.damageDealt);
     players.push_back(entry);
   }
   result["players"] = players;
+  godot::Array grenades;
+  for (const auto& grenade : snapshot.grenades) {
+    godot::Dictionary entry;
+    entry["active"] = grenade.active;
+    entry["position"] = to_godot(grenade.position);
+    grenades.push_back(entry);
+  }
+  result["grenades"] = grenades;
   return result;
 }
 
 Vector3 FireteamSession::resolve_collision(std::uint32_t playerId,
                                            Vector3 desired) {
   auto* body = bodies_.at(playerId - 1);
+  set_player_stance(collisions_.at(playerId - 1),
+                    session_.snapshot().players.at(playerId - 1).crouching);
   // A join/rematch may reset core spawns before the visual synchronization.
   body->set_position(to_godot(session_.snapshot().players.at(playerId - 1).position));
   const auto collision =
@@ -213,6 +289,7 @@ void FireteamSession::synchronize_bodies() {
       continue;
     }
     const auto& player = snapshot.players[i];
+    set_player_stance(collisions_[i], player.crouching);
     body->set_visible(player.playerId != 0 && player.health > 0 &&
                        player.playerId != session_.localPlayerId());
     body->set_collision_layer(player.playerId != 0 && session_.isHost() ? 2 : 0);
