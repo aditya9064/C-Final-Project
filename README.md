@@ -6,7 +6,9 @@
 ![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
 
 Fireteam: Skirmish is a C++20 and Godot first-person LAN game. The default map,
-**Strike Yard**, is a 3v3 team deathmatch in a freight terminal. Select **Deploy**
+**Strike Yard**, is a 3v3 team deathmatch at Northline Engine Works. Its 104 × 68 m
+rail terminal has a walk-through engine hall, a service road under the gantry,
+and a rail siding. Two ramps connect the raised loading dock to the street. Select **Deploy**
 to play alongside two bots, or **Play over LAN** to host or join friends.
 **Switch to Courtyard duel** opens the original two-player arena.
 
@@ -66,8 +68,8 @@ Full project rationale, scope, and design justification are in the
 
 ![A first-person view of a 3v3 match in Strike Yard](docs/evidence/strike-yard-playtest.jpg)
 
-Captured during a local 3v3 match with five bots. The squad map shows your
-teammates and the central gantry marks the crossing between the freight lanes.
+Captured in the expanded rail terminal during a local six-player match. The squad
+map shows the engine hall, signal box, loading dock, railcars and teammates.
 
 ## Architecture
 

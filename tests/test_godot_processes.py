@@ -20,6 +20,7 @@ def main():
         ("session_smoke.gd", "FIRETEAM_GODOT_SMOKE PASS"),
         ("game_smoke.gd", "FIRETEAM_GAME_SMOKE PASS"),
         ("team_game_smoke.gd", "FIRETEAM_TEAM_GAME_SMOKE PASS"),
+        ("terminal_routes.gd", "FIRETEAM_TERMINAL_ROUTES PASS"),
         ("web_multiplayer_smoke.gd", "FIRETEAM_WEB_MULTIPLAYER PASS"),
     ]:
         result = subprocess.run(

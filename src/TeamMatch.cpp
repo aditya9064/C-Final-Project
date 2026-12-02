@@ -49,7 +49,7 @@ void TeamMatch::start(std::uint64_t peerId) {
 
 void TeamMatch::spawn(std::size_t slot) {
   const bool allied = slot < TeamLobby::kTeamSize;
-  const float x = allied ? -18.0f : 18.0f;
+  const float x = allied ? -42.0f : 42.0f;
   const float z = static_cast<float>(static_cast<int>(slot % TeamLobby::kTeamSize) - 1) * 1.5f;
   players_[slot] = std::make_unique<Player>(Vector3{x, 0.0f, z}, 100);
   respawn_[slot] = 0.0f;
@@ -59,13 +59,13 @@ void TeamMatch::spawn(std::size_t slot) {
 
 void TeamMatch::resetBot(std::size_t slot) {
   const float side = slot < TeamLobby::kTeamSize ? -1.0f : 1.0f;
-  // Each opening leads to a different route through the freight yard.
-  const std::array<float, 3> lanes{-11.0f, -4.6f, 10.5f};
-  const float lane = lanes[slot % TeamLobby::kTeamSize] * side;
-  bots_[slot] = Bot{{Vector3{side * 17.5f, 0, lane},
-                     Vector3{side * 6.5f, 0, lane},
-                     Vector3{-side * 6.5f, 0, lane},
-                     Vector3{-side * 14.0f, 0, lane}},
+  // The open ends of the engine hall, the signal road, and the rail siding.
+  constexpr std::array<float, 3> lanes{-18.0f, 4.8f, 17.0f};
+  const float lane = lanes[slot % TeamLobby::kTeamSize];
+  bots_[slot] = Bot{{Vector3{side * 37.0f, 0, lane},
+                     Vector3{side * 14.0f, 0, lane},
+                     Vector3{-side * 14.0f, 0, lane},
+                     Vector3{-side * 35.0f, 0, lane}},
                     7.0f + static_cast<float>(slot) * 1.5f};
 }
 

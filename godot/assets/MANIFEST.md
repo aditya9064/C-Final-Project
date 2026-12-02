@@ -22,6 +22,18 @@ Resolution 1K JPG. Re-download: `python -I godot/pipeline/fetch_assets.py`.
 |---|---|
 | `hdri/sky.hdr` | **kloofendal_48d_partly_cloudy_puresky**, 2K HDR — sky + ambient in `scenes/arena.tscn` |
 
+## Strike Yard rail terminal
+
+The engine hall, railcars, water tower, terrain and loading ramps are project-authored
+geometry. The terminal uses these [CC0 assets from Poly Haven](https://polyhaven.com/license).
+
+| Use | Source assets | Local package |
+|---|---|---|
+| Walls and cladding | [Factory Brick](https://polyhaven.com/a/factory_brick), [Factory Wall](https://polyhaven.com/a/factory_wall), [Rusty Corrugated Iron](https://polyhaven.com/a/rusty_corrugated_iron) | 1K colour, OpenGL normal and roughness JPGs in `godot/textures/` |
+| Ground surfaces | [Worn Asphalt](https://polyhaven.com/a/worn_asphalt), [Hangar Concrete Floor](https://polyhaven.com/a/hangar_concrete_floor), [Gravel Stones](https://polyhaven.com/a/gravel_stones) | 1K colour, OpenGL normal and roughness JPGs in `godot/textures/` |
+| Street and shop props | [Concrete Road Barrier 02](https://polyhaven.com/a/concrete_road_barrier_02), [Barrel 03](https://polyhaven.com/a/barrel_03), [Hand Truck](https://polyhaven.com/a/hand_truck), [Portable Generator](https://polyhaven.com/a/portable_generator), [Hanging Industrial Lamp](https://polyhaven.com/a/hanging_industrial_lamp), [Portable Welding Cart](https://polyhaven.com/a/portable_welding_cart) | glTF meshes and their 1K textures bundled as GLBs in `godot/assets/models/terminal/` |
+| Exterior sky and workshop glazing | [Industrial Sunset 02 (Pure Sky)](https://polyhaven.com/a/industrial_sunset_02_puresky), [Machine Shop 02](https://polyhaven.com/a/machine_shop_02) | 2K lighting panorama in `godot/assets/hdri/terminal_yard.hdr` and tone-mapped interior in `godot/textures/workshop/interior.jpg` |
+
 ## Downloaded — vegetation & rocks (Quaternius, CC0) — `models/nature/`
 **Stylized Nature MegaKit** (free/standard), <https://opengameart.org/content/stylized-nature-megakit>,
 CC0 1.0. Converted by `pipeline/convert_nature.py` to `<name>.gltf` + `<name>.bin` with one shared

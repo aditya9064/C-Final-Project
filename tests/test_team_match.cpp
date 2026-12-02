@@ -252,6 +252,11 @@ TEST_CASE("Team bots independently patrol and engage only opponents") {
   CHECK(match.player(1)->weapon().shotsFired() == 0);
   CHECK(match.player(3)->weapon().shotsFired() == 0);
 
+  // Bring both teams into visible rifle range after the patrol assertions.
+  match.setCollisionResolver([](std::size_t slot, Vector3) {
+    return Vector3{slot < 3 ? -12.0f : 12.0f, 0, static_cast<float>(slot % 3)};
+  });
+  match.step(0.01f);
   auto seen = [](std::size_t bot, std::size_t target) {
     CHECK((bot < 3) != (target < 3));
     return true;

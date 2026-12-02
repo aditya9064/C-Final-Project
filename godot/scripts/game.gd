@@ -76,8 +76,7 @@ func _ready() -> void:
 	camera.fov = 75
 	add_child(camera)
 	camera.current = true
-	camera.position = Vector3(-16, 9, 14)
-	camera.look_at(Vector3(1, 2, -1))
+	_frame_menu_camera()
 	player_visuals = load("res://scripts/player_visuals.gd").new()
 	add_child(player_visuals)
 	if not player_visuals.setup(session, camera):
@@ -107,6 +106,10 @@ func _ready() -> void:
 		if index + 1 < args.size():
 			address.text = args[index + 1]
 			_start_join()
+
+func _frame_menu_camera() -> void:
+	camera.position = Vector3(-37, 13, 20) if team_mode else Vector3(-16, 9, 14)
+	camera.look_at(Vector3(-1, 3.5, -6) if team_mode else Vector3(1, 2, -1))
 
 func _build_menu() -> void:
 	var layer := CanvasLayer.new()
@@ -309,8 +312,7 @@ func _physics_process(delta: float) -> void:
 		movement_amount = 0.0
 		camera_sample_valid = false
 		if was_active:
-			camera.position = Vector3(-16, 9, 14)
-			camera.look_at(Vector3(1, 2, -1))
+			_frame_menu_camera()
 		was_active = false
 		status.text = last_error if not last_error.is_empty() else (
 			"Not connected. Select Join to enter the match." if web_mode
