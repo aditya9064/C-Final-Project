@@ -37,7 +37,7 @@ match (host)**; open allied slots become bots and late friends replace them.
 At 30 team eliminations the host can start a rematch. Respawns take 10 seconds
 and restore 100 health and 100 shield. WASD moves on the ground plane;
 mouse looks, Esc opens the menu, and clicking outside the menu recaptures the
-mouse. Left-click fires; hold right-click to aim through the iron sights; R reloads a partially
+mouse. Holding left-click fires at the rifle's cooldown rate. Hold right-click to aim through the iron sights. R reloads a partially
 used magazine; G throws a grenade; Space jumps; hold C or Ctrl to crouch. Crouching slows
 movement, lowers the camera and hitbox, and prevents standing under low cover.
 Confirmed local and remote shots show
@@ -57,25 +57,23 @@ also shows the score and respawn timer.
 
 Koushik's rigged versions of the user-supplied teal and orange soldiers
 provide the remote player visuals; the local player sees the supplied
-animated arms-and-weapon GLB. Soldiers carry team-colored rifles and play idle,
-jogging, firing and reload animations based on replicated state. A crouched
+animated arms-and-weapon GLB. Soldiers carry team-colored rifles. Their legs walk
+or jog in the direction of travel while the torso can aim, fire, or reload. A crouched
 soldier is scaled vertically because the supplied rig has no crouch animation.
 Remote visuals interpolate between authoritative positions and yaw, with their
 position kept within 0.15 m of the collision body; large jumps snap immediately.
-Mouse look updates the local camera as input arrives. This reduces visible
-jitter, but does not reduce network round-trip latency or predict movement.
+Mouse look updates the local camera as input arrives. The host camera interpolates
+between physics positions every rendered frame. Joining cameras smooth received positions.
 Shots still use authoritative collision bodies, so the smoothed visual and
 hitbox may differ slightly.
-These are presentation estimates, not replicated animation events: directional
-movement, grenade throw, and death animations are not implemented.
+Stride speed comes from observed movement. Grenade throws and deaths have no dedicated clips.
 Both teams use the same first-person viewmodel. It plays draw, fire, and
 reload animations when the authoritative state confirms them. Capsules remain
 as collision shapes.
 
 Godot's import postprocessor generates missing normals and tangents for the
 older static team models without modifying the source GLBs. The rigged soldier
-models use Godot's standard importer to retain their skinning. Overall
-performance has not been benchmarked. Two small chest details in each rigged
+models use Godot's standard importer to retain their skinning. Two small chest details in each rigged
 soldier were reassigned from thumb bones to `spine_03` to prevent them from
 following the hands. Other visible rigging artifacts remain during locomotion;
 they require further work on the source rig.

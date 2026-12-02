@@ -1,10 +1,12 @@
 extends Node3D
 
+const StrideDirection := preload("res://scripts/stride_direction.gd")
 const SOLDIERS := [
 	"res://assets/models/characters/teal_soldier.glb",
 	"res://assets/models/characters/orange_soldier.glb",
 ]
 const VIEWMODEL := "res://assets/models/weapons/fennec_animated_viewmodel.glb"
+const RIFLE_SOUND := preload("res://assets/audio/rifle.wav")
 const WEAPONS := [
 	"res://assets/models/weapons/fireteam_teal_weapon.glb",
 	"res://assets/models/weapons/fireteam_orange_weapon.glb",
@@ -20,8 +22,11 @@ const VIEWMODEL_ADS := Vector3(-0.058, 0.006, -0.38)
 
 var soldiers: Array[Node3D] = []
 var soldier_animations: Array[AnimationPlayer] = []
-var last_positions: Array[Vector3] = []
-var has_position: Array[bool] = []
+var upper_animations: Array[AnimationPlayer] = []
+var stride_directions: Array[StrideDirection] = []
+var sample_age: Array[float] = []
+var leg_libraries := {}
+var upper_libraries := {}
 var motion_remaining: Array[float] = []
 var visual_targets: Array[Vector3] = []
 var visual_yaws: Array[float] = []
@@ -37,10 +42,18 @@ var animation_player: AnimationPlayer
 var view_camera: Camera3D
 var viewmodel_skeleton: Skeleton3D
 var muzzle_bone := -1
+var local_shot := AudioStreamPlayer.new()
+var remote_shots: Array[AudioStreamPlayer3D] = []
+var tracer_material := StandardMaterial3D.new()
 
 
 func setup(session: Node3D, camera: Camera3D) -> bool:
 	view_camera = camera
+	tracer_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	tracer_material.albedo_color = Color(1.0, 0.82, 0.38)
+	local_shot.stream = RIFLE_SOUND
+	local_shot.volume_db = -8
+	add_child(local_shot)
 	var team_mode: bool = session.get_state().get("team_mode", false)
 	for index in range(6 if team_mode else 2):
 		var body_name := "TeamPlayer%d" % (index + 1) if team_mode else ("HostPlayer" if index == 0 else "ClientPlayer")
@@ -55,11 +68,17 @@ func setup(session: Node3D, camera: Camera3D) -> bool:
 		if soldier == null:
 			return false
 		body.add_child(soldier)
+		var audio := AudioStreamPlayer3D.new()
+		audio.stream = RIFLE_SOUND
+		audio.unit_size = 5
+		audio.max_distance = 55
+		audio.volume_db = -10
+		body.add_child(audio)
+		audio.position.y = 1.4
+		remote_shots.append(audio)
 		# Keep presentation independent of the authoritative collision body.
 		soldier.top_level = true
 		soldiers.append(soldier)
-		last_positions.append(Vector3.ZERO)
-		has_position.append(false)
 		motion_remaining.append(0.0)
 		visual_targets.append(Vector3.ZERO)
 		visual_yaws.append(0.0)
@@ -71,8 +90,16 @@ func setup(session: Node3D, camera: Camera3D) -> bool:
 		soldier_scales.append(soldier.scale)
 		visual_scale_targets.append(soldier.scale)
 		var player := soldier.find_children("*", "AnimationPlayer", true, false)[0] as AnimationPlayer
+		var skeleton := soldier.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
+		var upper := _split_animation_layers(player, skeleton, SOLDIERS[model_index])
 		soldier_animations.append(player)
+		upper_animations.append(upper)
+		var stride := StrideDirection.new()
+		skeleton.add_child(stride)
+		stride_directions.append(stride)
+		sample_age.append(0.0)
 		player.play("idle")
+		upper.play("idle")
 
 	viewmodel = _make_viewmodel()
 	if viewmodel == null:
@@ -102,56 +129,83 @@ func update_view(state: Dictionary, delta: float = 0.0) -> void:
 func _update_soldiers(state: Dictionary, delta: float) -> void:
 	for index in range(soldier_animations.size()):
 		var player: Dictionary = state.players[index]
-		if state.active and player.id == index + 1:
-			if has_shot_count[index] and player.shots_fired > last_shots[index]:
-				_show_shot(index, player, player.id == state.local_player_id)
-				soldier_animations[index].play("fire", 0.1)
-				combat_remaining[index] = 1.5
-			elif player.reloading and not last_reloading[index]:
-				soldier_animations[index].play("reload", 0.1)
-				combat_remaining[index] = 1.5
-			last_shots[index] = player.shots_fired
-			last_reloading[index] = player.reloading
-			has_shot_count[index] = true
-		else:
+		var legs := soldier_animations[index]
+		var upper := upper_animations[index]
+		var stride := stride_directions[index]
+		var alive: bool = state.active and state.phase == 1 and player.id == index + 1 and player.health > 0
+		if not alive:
 			has_shot_count[index] = false
 			last_reloading[index] = false
-		if not state.active or state.phase != 1 or player.id != index + 1 or player.health <= 0:
-			has_position[index] = false
-			motion_remaining[index] = 0.0
 			visual_initialized[index] = false
 			combat_remaining[index] = 0.0
+			motion_remaining[index] = 0.0
+			sample_age[index] = 0.0
+			stride.reset()
+			if legs.current_animation != "idle":
+				legs.play("idle")
+			if upper.current_animation != "idle":
+				upper.play("idle")
+			continue
+
+		var space := soldiers[index].get_parent().get_parent() as Node3D
+		var target: Vector3 = space.to_global(player.position)
+		var yaw: float = -player.yaw + space.global_rotation.y
+		visual_scale_targets[index] = soldier_scales[index] * Vector3(1.0, 1.1 / 1.8 if player.crouching else 1.0, 1.0)
+		if not visual_initialized[index] or visual_targets[index].distance_to(target) > TELEPORT_DISTANCE:
+			soldiers[index].global_position = target
+			soldiers[index].global_rotation.y = yaw
+			soldiers[index].scale = visual_scale_targets[index]
+			visual_initialized[index] = true
+			motion_remaining[index] = 0.0
+			sample_age[index] = 0.0
+			stride.reset()
+			legs.play("idle")
 		else:
-			visual_scale_targets[index] = soldier_scales[index] * Vector3(1.0, 1.1 / 1.8 if player.crouching else 1.0, 1.0)
-			combat_remaining[index] = maxf(0.0, combat_remaining[index] - delta)
-			var position: Vector3 = player.position
-			var body := soldiers[index].get_parent() as Node3D
-			var target := (body.get_parent() as Node3D).to_global(position)
-			var yaw: float = -player.yaw + (body.get_parent() as Node3D).global_rotation.y
-			if not visual_initialized[index] or visual_targets[index].distance_to(target) > TELEPORT_DISTANCE:
-				soldiers[index].global_position = target
-				soldiers[index].global_rotation.y = yaw
-				soldiers[index].scale = visual_scale_targets[index]
-				visual_initialized[index] = true
-				has_position[index] = false
-				motion_remaining[index] = 0.0
-			visual_targets[index] = target
-			visual_yaws[index] = yaw
-			if not has_position[index]:
-				last_positions[index] = position
-				has_position[index] = true
+			sample_age[index] += delta
+			var offset := target - visual_targets[index]
+			offset.y = 0.0
+			if offset.length_squared() >= 0.000001 and sample_age[index] > 0:
+				var speed := offset.length() / sample_age[index]
+				var angle := wrapf(atan2(-offset.x, -offset.z) - yaw, -PI, PI)
+				# Backpedal instead of twisting the hips through a half-turn.
+				var reverse := absf(angle) > deg_to_rad(105.0)
+				stride.target_angle = wrapf(angle + PI, -PI, PI) if reverse else angle
+				var clip := "walk" if speed < 2.0 else "jog"
+				# Grounded feet in these clips travel at about 0.95 and 5 m/s.
+				var rate := clampf(speed / (0.95 if clip == "walk" else 5.0), 0.25, 2.3)
+				legs.speed_scale = -rate if reverse else rate
+				if legs.current_animation != clip:
+					legs.play(clip, 0.10, 1.0, reverse)
+				motion_remaining[index] = MOTION_HOLD_SECONDS
+				sample_age[index] = 0.0
 			else:
-				var displacement := position - last_positions[index]
-				displacement.y = 0.0
-				if displacement.length_squared() >= 0.000001:
-					last_positions[index] = position
-					motion_remaining[index] = MOTION_HOLD_SECONDS
-				else:
-					motion_remaining[index] = maxf(0.0, motion_remaining[index] - delta)
-		var clip := "aim_idle" if combat_remaining[index] > 0.0 else ("jog" if motion_remaining[index] > 0.0 else "idle")
-		var playing_action := soldier_animations[index].is_playing() and soldier_animations[index].current_animation in ["fire", "reload"]
-		if not playing_action and soldier_animations[index].current_animation != clip:
-			soldier_animations[index].play(clip, 0.12)
+				motion_remaining[index] = maxf(0.0, motion_remaining[index] - delta)
+				sample_age[index] = minf(sample_age[index], MOTION_HOLD_SECONDS)
+		if motion_remaining[index] <= 0.0:
+			stride.target_angle = 0.0
+			sample_age[index] = 0.0
+			legs.speed_scale = 1.0
+			if legs.current_animation != "idle":
+				legs.play("idle", 0.10)
+		visual_targets[index] = target
+		visual_yaws[index] = yaw
+
+		combat_remaining[index] = maxf(0.0, combat_remaining[index] - delta)
+		if has_shot_count[index] and player.shots_fired > last_shots[index]:
+			_show_shot(index, player, player.id == state.local_player_id)
+			upper.stop()
+			upper.play("fire", 0.045)
+			combat_remaining[index] = 1.5
+		elif player.reloading and not last_reloading[index]:
+			upper.play("reload", 0.08)
+			combat_remaining[index] = 1.5
+		elif upper.current_animation not in ["fire", "reload"]:
+			var posture := "aim_idle" if combat_remaining[index] > 0 or motion_remaining[index] > 0 else "idle"
+			if upper.current_animation != posture:
+				upper.play(posture, 0.12)
+		last_shots[index] = player.shots_fired
+		last_reloading[index] = player.reloading
+		has_shot_count[index] = true
 
 
 func _process(delta: float) -> void:
@@ -174,6 +228,10 @@ func _render_soldiers(delta: float) -> void:
 		soldier.scale = soldier.scale.lerp(visual_scale_targets[index], stance_weight)
 
 func _show_shot(index: int, player: Dictionary, local: bool) -> void:
+	if local:
+		local_shot.play()
+	else:
+		remote_shots[index].play()
 	var body := soldiers[index].get_parent() as CollisionObject3D
 	var origin: Vector3 = (body.get_parent() as Node3D).to_global(player.position) + Vector3.UP * (0.92 if player.crouching else 1.63)
 	var yaw: float = player.yaw
@@ -188,21 +246,25 @@ func _show_shot(index: int, player: Dictionary, local: bool) -> void:
 	var beam := endpoint - start
 	if beam.length() < 0.01:
 		return
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.albedo_color = Color(1.0, 0.85, 0.25)
+	var axis := beam.normalized()
 	var mesh := CylinderMesh.new()
 	mesh.top_radius = 0.006
 	mesh.bottom_radius = 0.006
-	mesh.height = beam.length()
-	mesh.material = material
+	mesh.radial_segments = 5
+	mesh.rings = 0
+	mesh.height = minf(2.0, beam.length())
+	mesh.material = tracer_material
 	var tracer := MeshInstance3D.new()
 	tracer.name = "ShotTracer"
 	tracer.mesh = mesh
+	tracer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(tracer)
-	tracer.global_position = (start + endpoint) * 0.5
-	tracer.global_basis = Basis(Quaternion(Vector3.UP, beam.normalized()))
-	get_tree().create_timer(0.16).timeout.connect(tracer.queue_free)
+	var half_streak := axis * mesh.height * 0.5
+	tracer.global_position = start + half_streak
+	tracer.global_basis = Basis(Quaternion(Vector3.UP, axis))
+	var flight := tracer.create_tween()
+	flight.tween_property(tracer, "global_position", endpoint - half_streak, clampf(beam.length() / 500.0, 0.035, 0.08))
+	flight.tween_callback(tracer.queue_free)
 
 func set_aiming(aiming: bool, delta: float) -> void:
 	var target := VIEWMODEL_ADS if aiming else VIEWMODEL_HIP
@@ -217,7 +279,42 @@ func play_fire() -> void:
 
 func play_reload() -> void:
 	if viewmodel.visible:
-		animation_player.play("reload")
+		animation_player.play("reload", 0.05, animation_player.get_animation("reload").length / 2.0)
+
+
+# Two disjoint sets of bone tracks allow a shot or reload to play without
+# restarting the stride. The imported animation resources stay shared and intact.
+func _split_animation_layers(legs: AnimationPlayer, skeleton: Skeleton3D, path: String) -> AnimationPlayer:
+	if not leg_libraries.has(path):
+		var lower := AnimationLibrary.new()
+		var upper := AnimationLibrary.new()
+		var torso_bones := [skeleton.find_bone("spine_01")]
+		var next := 0
+		while next < torso_bones.size():
+			torso_bones.append_array(skeleton.get_bone_children(torso_bones[next]))
+			next += 1
+		for clip in ["idle", "walk", "jog", "aim_idle", "fire", "reload"]:
+			var source := legs.get_animation(clip)
+			for library in [lower, upper]:
+				if (library == lower and clip not in ["idle", "walk", "jog"]) or (library == upper and clip in ["walk", "jog"]):
+					continue
+				var part := source.duplicate() as Animation
+				for i in range(part.get_track_count() - 1, -1, -1):
+					var track := part.track_get_path(i)
+					var bone := skeleton.find_bone(track.get_concatenated_subnames())
+					var is_upper := torso_bones.has(bone)
+					if is_upper != (library == upper):
+						part.remove_track(i)
+				library.add_animation(clip, part)
+		leg_libraries[path] = lower
+		upper_libraries[path] = upper
+	legs.remove_animation_library("")
+	legs.add_animation_library("", leg_libraries[path])
+	var upper_player := AnimationPlayer.new()
+	legs.get_parent().add_child(upper_player)
+	upper_player.root_node = legs.root_node
+	upper_player.add_animation_library("", upper_libraries[path])
+	return upper_player
 
 
 func _make_soldier(path: String, weapon_path: String) -> Node3D:
@@ -234,7 +331,7 @@ func _make_soldier(path: String, weapon_path: String) -> Node3D:
 		pivot.free()
 		return null
 	var player := players[0] as AnimationPlayer
-	for clip in ["idle", "jog", "aim_idle", "fire", "reload"]:
+	for clip in ["idle", "walk", "jog", "aim_idle", "fire", "reload"]:
 		if not player.has_animation(clip):
 			push_error("Soldier model is missing animation '%s': %s" % [clip, path])
 			pivot.free()
@@ -329,15 +426,8 @@ func _bounds(node: Node, parent_transform: Transform3D) -> AABB:
 	var combined := AABB()
 	var has_bounds := false
 	if node is MeshInstance3D and node.mesh != null:
-		for surface in range(node.mesh.get_surface_count()):
-			var vertices: PackedVector3Array = node.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]
-			for vertex in vertices:
-				var point := transform * vertex
-				if not has_bounds:
-					combined = AABB(point, Vector3.ZERO)
-					has_bounds = true
-				else:
-					combined = combined.expand(point)
+		combined = transform * node.mesh.get_aabb()
+		has_bounds = true
 	for child in node.get_children():
 		var child_bounds := _bounds(child, transform)
 		if child_bounds.size != Vector3.ZERO:

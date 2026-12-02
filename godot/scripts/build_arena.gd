@@ -79,6 +79,7 @@ const WALL_T := 0.45     # perimeter wall thickness (m)
 
 @export var show_qa_mannequins := true
 
+var _static_boxes: Array[MeshInstance3D] = []
 var _mat := {}            # name -> Material cache
 var _sun: DirectionalLight3D
 var _cam: Camera3D
@@ -97,6 +98,7 @@ func _ready() -> void:
 	_build_canopy_and_portal()
 	_build_spawns()
 	_build_obstacles()
+	_batch_static_boxes()
 	_build_outer_trees()
 	if show_qa_mannequins:
 		_build_test_humans()
@@ -234,6 +236,7 @@ func _box(size: Vector3, pos: Vector3, mat_key: String, yaw := 0.0, collide := t
 	var bm := BoxMesh.new()
 	bm.size = size
 	mi.mesh = bm
+	_static_boxes.append(mi)
 	mi.material_override = _mat.get(mat_key)
 	if collide:
 		var body := StaticBody3D.new()
@@ -252,6 +255,37 @@ func _box(size: Vector3, pos: Vector3, mat_key: String, yaw := 0.0, collide := t
 	p.add_child(mi)
 	return mi
 
+# Submit nearby boxes of the same material together. Only visuals are replaced;
+# movement, shot queries, and the original StaticBody3D shapes keep their layout.
+func _batch_static_boxes() -> void:
+	var groups := {}
+	var to_arena := global_transform.affine_inverse()
+	for box in _static_boxes:
+		var pose := to_arena * box.global_transform
+		var cell := Vector2i(floori(pose.origin.x / 14.0), floori(pose.origin.z / 14.0))
+		var material := box.material_override
+		if not groups.has(material):
+			groups[material] = {}
+		if not groups[material].has(cell):
+			groups[material][cell] = []
+		groups[material][cell].append(pose.scaled_local((box.mesh as BoxMesh).size))
+		box.free()
+	_static_boxes.clear()
+	var unit_box := BoxMesh.new()
+	unit_box.size = Vector3.ONE
+	for material in groups:
+		for transforms: Array in groups[material].values():
+			var batch := MultiMesh.new()
+			batch.transform_format = MultiMesh.TRANSFORM_3D
+			batch.mesh = unit_box
+			batch.instance_count = transforms.size()
+			for i in transforms.size():
+				batch.set_instance_transform(i, transforms[i])
+			var instance := MultiMeshInstance3D.new()
+			instance.multimesh = batch
+			instance.material_override = material
+			add_child(instance)
+
 func _cyl(radius: float, h: float, pos: Vector3, mat_key: String, collide := true, sides := 20, parent: Node = null) -> Node3D:
 	var p: Node = parent if parent else self
 	var mi := MeshInstance3D.new()
@@ -260,6 +294,7 @@ func _cyl(radius: float, h: float, pos: Vector3, mat_key: String, collide := tru
 	cm.bottom_radius = radius
 	cm.height = h
 	cm.radial_segments = sides
+	cm.rings = 0
 	mi.mesh = cm
 	mi.material_override = _mat.get(mat_key)
 	if collide:
@@ -325,6 +360,7 @@ func _beam(a: Vector3, b: Vector3, thick: float, mat_key: String) -> MeshInstanc
 	var bx := BoxMesh.new()
 	bx.size = Vector3(thick, thick, a.distance_to(b))
 	mi.mesh = bx
+	_static_boxes.append(mi)
 	mi.material_override = _mat[mat_key]
 	var mid := (a + b) * 0.5
 	add_child(mi)
@@ -1185,22 +1221,21 @@ func _build_lighting() -> void:
 # =============================================================================
 # 12. Rendering-quality presets
 # =============================================================================
-# Default ("high"): MSAA 4x, SSAO + SSIL, glow, soft sun shadows to 140 m.
-# `-- --preset performance`: MSAA off, SSAO/SSIL/glow off, hard shadows to 55 m.
-# Measured on an Intel iGPU at 1600x900: high ~37-39 FPS, performance 88-148 FPS
-# (see qa/arena_final_candidate/performance_report.md). Performance is the
-# preset that meets the >= 60 FPS target on integrated graphics.
+# Matches default to performance. Arena inspection keeps the high preset.
 func _apply_preset() -> void:
 	var args := OS.get_cmdline_user_args()
-	var perf := false
+	var perf := not show_qa_mannequins and not ("--view" in args or "--inspect" in args or "--bench" in args)
 	var pi := args.find("--preset")
-	if OS.has_feature("web") or (pi != -1 and pi + 1 < args.size() and args[pi + 1] == "performance"):
+	if pi != -1 and pi + 1 < args.size():
+		perf = args[pi + 1] == "performance"
+	if OS.has_feature("web"):
 		perf = true
 	var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
 	if perf:
 		if _sun:
 			_sun.shadow_enabled = true
-			_sun.directional_shadow_max_distance = 55.0
+			_sun.directional_shadow_max_distance = 48.0
+			_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 			_sun.light_angular_distance = 0.0
 		if we and we.environment:
 			var e := we.environment
@@ -1208,6 +1243,9 @@ func _apply_preset() -> void:
 			e.ssao_enabled = false
 			e.glow_enabled = false
 		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+		get_viewport().mesh_lod_threshold = 2.5
+		get_viewport().size_changed.connect(_size_game_render)
+		_size_game_render()
 		if OS.has_feature("web"):
 			if _sun:
 				_sun.shadow_enabled = false
@@ -1215,6 +1253,13 @@ func _apply_preset() -> void:
 	else:
 		get_viewport().msaa_3d = Viewport.MSAA_4X
 		print("GRAPHICS_PRESET: high")
+
+# Keep the HUD and mouse coordinates at display resolution. Limit the cost of
+# the 3D pass on Retina and other high-density displays, including after resize.
+func _size_game_render() -> void:
+	var viewport := get_viewport()
+	var pixels := viewport.get_visible_rect().size
+	viewport.scaling_3d_scale = clampf(900.0 / maxf(pixels.y, 1.0), 0.5, 1.0)
 
 # =============================================================================
 # 13. Cameras, screenshot capture and benchmark

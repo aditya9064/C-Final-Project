@@ -359,8 +359,41 @@ func _run() -> void:
 	visuals.update_view(remote_state)
 	_check(visuals.find_children("*", "MeshInstance3D", false, false).size() > old_tracers,
 		"A confirmed remote shot must show a visible tracer")
-	_check(visuals.soldier_animations[1].current_animation == "fire",
+	_check(visuals.upper_animations[1].current_animation == "fire",
 		"A confirmed remote shot must play the soldier firing animation")
+	# A strafing bot can fire or reload at any point in a stride. Check the
+	# actual ankle pose as well as the selected clips.
+	var leg_player: AnimationPlayer = visuals.soldier_animations[1]
+	var rig: Skeleton3D = visuals.soldiers[1].find_children("*", "Skeleton3D", true, false)[0]
+	var ankle := rig.find_bone("foot_l")
+	for action in ["fire", "reload"]:
+		remote_state.players[1].position.x += 0.05
+		remote_state.players[1].yaw = 0.0
+		if action == "fire":
+			remote_state.players[1].shots_fired += 1
+		else:
+			remote_state.players[1].reloading = true
+		visuals.update_view(remote_state, 1.0 / 60.0)
+		_check(leg_player.current_animation == "jog" and visuals.upper_animations[1].current_animation == action,
+			"A moving " + action + " must keep the legs jogging")
+		_check(absf(visuals.stride_directions[1].target_angle + PI / 2) < 0.02,
+			"A right strafe must turn the stride sideways")
+		leg_player.advance(0.15)
+		leg_player.seek(0, true)
+		var start_foot := rig.get_bone_global_pose(ankle).origin
+		leg_player.seek(0.23, true)
+		visuals.upper_animations[1].advance(0.12)
+		_check(rig.get_bone_global_pose(ankle).origin.distance_to(start_foot) > 0.15,
+			"Boot must travel through the stride during " + action)
+	for _frame in range(32):
+		await physics_frame
+	var held_ammo: int = game.session.get_state().players[0].ammo
+	_check(held_ammo <= 28 and held_ammo >= 27, "Held trigger must repeat at the rifle cadence")
+	click.pressed = false
+	game._input(click)
+	for _frame in range(20):
+		await physics_frame
+	_check(game.session.get_state().players[0].ammo == held_ammo, "Releasing the trigger must stop firing")
 	var reload := InputEventKey.new()
 	reload.keycode = KEY_R
 	reload.pressed = true

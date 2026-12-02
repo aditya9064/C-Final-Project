@@ -17,11 +17,20 @@ var rematch_button: Button
 var start_button: Button
 var yaw := 0.0
 var pitch := 0.0
+var trigger_held := false
 var fire_pending := false
 var reload_pending := false
 var grenade_pending := false
 var jump_pending := false
 var aiming := false
+# Input runs before the session's physics step. Presentation reads the resulting
+# body each render frame so moving and aiming do not jump at the physics rate.
+var camera_body: Node3D
+var camera_tick_start := Vector3.ZERO
+var camera_eye_height := 1.63
+var camera_host := false
+var camera_snap := true
+var camera_sample_valid := false
 var visual_player_id := 0
 var visual_phase := 0
 var visual_shots := 0
@@ -69,6 +78,7 @@ func _ready() -> void:
 	# The arena's free-fly camera must not consume game input.
 	$Arena.set_process(false)
 	$Arena.set_process_input(false)
+	$Arena.set_process_unhandled_input(false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_build_menu()
 	hud = load("res://scenes/hud.tscn").instantiate()
@@ -148,7 +158,7 @@ func _build_menu() -> void:
 	menu.add_child(mode)
 	mode.visible = not web_mode
 	var instructions := Label.new()
-	instructions.text = "WASD: move | Mouse: look | Esc: menu\nLeft click: fire | Hold right click: aim | R: reload | G: grenade\nSpace: jump | Hold C or Ctrl: crouch\nThe host resolves shots, cover, and damage."
+	instructions.text = "WASD: move | Mouse: look | Esc: menu\nHold left click: fire | Hold right click: aim | R: reload | G: grenade\nSpace: jump | Hold C or Ctrl: crouch\nThe host resolves shots, cover, and damage."
 	if web_mode:
 		instructions.text += "\nAfter the match starts, click outside this menu to play."
 	menu.add_child(instructions)
@@ -207,6 +217,7 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		controls_active = false
 		aiming = false
+		trigger_held = false
 		fire_pending = false
 		reload_pending = false
 		grenade_pending = false
@@ -215,8 +226,9 @@ func _input(event: InputEvent) -> void:
 		menu.show()
 	elif event is InputEventMouseMotion and controls_active:
 		var sensitivity := 0.0013 if aiming else 0.002
-		yaw = wrapf(yaw + event.relative.x * sensitivity, -PI, PI)
-		pitch = clampf(pitch - event.relative.y * sensitivity, -1.5, 1.5)
+		var motion: Vector2 = event.screen_relative if event.screen_relative != Vector2.ZERO else event.relative
+		yaw = wrapf(yaw + motion.x * sensitivity, -PI, PI)
+		pitch = clampf(pitch - motion.y * sensitivity, -1.5, 1.5)
 		camera.rotation = Vector3(pitch, -yaw, 0)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
 		aiming = event.pressed and controls_active and session.get_state().phase == 1
@@ -229,11 +241,34 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SPACE:
 		if controls_active and session.get_state().phase == 1:
 			jump_pending = true
-	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		if controls_active:
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if not event.pressed:
+			trigger_held = false
+		elif controls_active:
+			trigger_held = true
 			fire_pending = true
 		elif session.get_state().active and not menu.get_global_rect().has_point(event.position):
 			_capture()
+
+func _process(delta: float) -> void:
+	if camera == null or player_visuals == null:
+		return
+	camera.fov = lerpf(camera.fov, 45.0 if aiming else 75.0, 1.0 - exp(-delta * 16.0))
+	player_visuals.set_aiming(aiming, delta)
+	if camera_body == null:
+		return
+	var feet := camera_body.position
+	var eye := Vector3.UP * camera_eye_height
+	var target := feet + eye
+	if camera_snap or camera_tick_start.distance_squared_to(feet) > 4.0 or camera.position.distance_squared_to(target) > 4.0:
+		camera.position = target
+		camera_snap = false
+	elif camera_host:
+		camera.position = camera_tick_start.lerp(feet, Engine.get_physics_interpolation_fraction()) + eye
+	else:
+		# LAN/browser snapshots can arrive several ticks apart. Bound the visual
+		# correction and leave the host's collision body in charge of movement.
+		camera.position = target + ((camera.position - target) * exp(-delta * 32.0)).limit_length(0.12)
 
 func _physics_process(delta: float) -> void:
 	if session == null:
@@ -242,8 +277,8 @@ func _physics_process(delta: float) -> void:
 	var local_id: int = state.local_player_id
 	if not controls_active or state.phase != 1 or local_id < 1 or local_id > state.players.size() or state.players[local_id - 1].health <= 0:
 		aiming = false
-	camera.fov = lerpf(camera.fov, 45.0 if aiming else 75.0, 1.0 - exp(-maxf(delta, 0.0) * 12.0))
-	player_visuals.set_aiming(aiming, delta)
+		trigger_held = false
+		fire_pending = false
 	if team_mode:
 		var in_game: bool = state.active and state.phase == 1 and state.local_player_id > 0
 		if in_game and not was_team_in_game and not web_mode:
@@ -274,6 +309,8 @@ func _physics_process(delta: float) -> void:
 			jump_pending = false
 			menu.show()
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		camera_body = null
+		camera_sample_valid = false
 		was_active = false
 		status.text = last_error if not last_error.is_empty() else (
 			"Not connected. Select Join to enter the match." if web_mode
@@ -298,14 +335,21 @@ func _physics_process(delta: float) -> void:
 		var crouch: bool = controls_active and state.phase == 1 and (
 			Input.is_key_pressed(KEY_CTRL) or Input.is_physical_key_pressed(KEY_CTRL)
 			or Input.is_physical_key_pressed(KEY_C))
-		session.set_input(move.x, move.y, yaw, pitch, fire_pending, reload_pending, grenade_pending, crouch, jump_pending)
+		session.set_input(move.x, move.y, yaw, pitch, fire_pending or trigger_held, reload_pending, grenade_pending, crouch, jump_pending)
 	fire_pending = false
 	reload_pending = false
 	grenade_pending = false
 	jump_pending = false
 	if state.local_player_id != 0:
 		var player: Dictionary = state.players[state.local_player_id - 1]
-		camera.position = player.position + Vector3(0, 0.92 if player.crouching else 1.63, 0)
+		var body := player_visuals.soldiers[local_id - 1].get_parent() as Node3D
+		var live: bool = state.phase == 1 and player.health > 0
+		camera_snap = camera_snap or camera_body != body or live != camera_sample_valid
+		camera_body = body
+		camera_sample_valid = live
+		camera_tick_start = body.position
+		camera_host = state.host
+		camera_eye_height = 0.92 if player.crouching else 1.63
 		camera.rotation = Vector3(pitch, -yaw, 0)
 		if not team_mode or state.phase != 0:
 			status.text = "Player %d | HP %d | %s | Winner %d" % [
@@ -336,6 +380,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT and session != null:
 		controls_active = false
 		aiming = false
+		trigger_held = false
 		fire_pending = false
 		reload_pending = false
 		grenade_pending = false

@@ -17,6 +17,7 @@ var crosshair: Control
 var ammo_label: Label
 var damage_indicator: Label
 var hit_indicator: Label
+var hit_sound := AudioStreamPlayer.new()
 var hit_time := 0.0
 var previous_damage_dealt := 0
 var damage_time := 0.0
@@ -27,6 +28,9 @@ var _team_id := 0
 
 
 func _ready() -> void:
+	hit_sound.stream = preload("res://assets/audio/hit.wav")
+	hit_sound.volume_db = -12
+	add_child(hit_sound)
 	var root := Control.new()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -163,6 +167,7 @@ func update_state(state: Dictionary, controls_active: bool) -> void:
 		hide()
 		return
 	if previous_player_id == player_id and player.damage_dealt > previous_damage_dealt:
+		hit_sound.play()
 		hit_indicator.text = str(player.damage_dealt - previous_damage_dealt)
 		hit_time = 1.0
 		hit_indicator.visible = true

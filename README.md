@@ -248,10 +248,11 @@ The default scene has host/join and Solo vs bot controls, first-person WASD/mous
 host-side arena collision, replicated players, health, match state, and a
 host rematch control. The local soldier is hidden in first person and the
 remote player uses a supplied teal or orange soldier model. An animated
-first-person arms-and-weapon model follows the camera; click plays its fire
-animation, hold right-click to aim through the iron sights, R reloads, G throws a grenade,
+first-person arms-and-weapon model follows the camera. Hold left-click for sustained
+rifle fire, hold right-click to aim through the iron sights, R reloads, G throws a grenade,
 Space jumps, and holding C or Ctrl crouches.
-Confirmed shots show short-lived cosmetic tracers, and grenades have a brief
+Confirmed shots produce a short moving tracer and gunshot sound. A distinct tone
+confirms damage to an opponent. Grenades have a brief
 explosion effect. The HUD, adapted from Koushik's PR #20,
 shows replicated health, team, phase, winner, a crosshair, and confirmed damage
 dealt to opponents. These visuals
