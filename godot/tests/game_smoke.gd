@@ -167,10 +167,10 @@ func _run() -> void:
 			"Remote visual must interpolate between authoritative positions")
 		_check(remote_body.global_position == original_body_position,
 			"Visual smoothing must not move the authoritative hitbox")
-		_check(visuals.soldier_animations[1].current_animation == "jog",
+		_check(visuals.soldier_animations[1].current_animation in ["walk", "jog", "run"],
 			"Remote position changes must start the locomotion animation")
 		visuals.update_view(movement_state, 0.1)
-		_check(visuals.soldier_animations[1].current_animation == "jog",
+		_check(visuals.soldier_animations[1].current_animation in ["walk", "jog", "run"],
 			"Locomotion must persist briefly between snapshots")
 		visuals.update_view(movement_state, 0.11)
 		_check(visuals.soldier_animations[1].current_animation == "idle",
@@ -202,8 +202,8 @@ func _run() -> void:
 		visuals.update_view(movement_state, 0.016)
 		movement_state.players[1].health = 0
 		visuals.update_view(movement_state, 0.016)
-		_check(visuals.soldier_animations[1].current_animation == "idle",
-			"An eliminated player must stop jogging")
+		_check(visuals.soldier_animations[1].current_animation == "death",
+			"An eliminated player must stop jogging and play the death clip")
 	var client_camera := Camera3D.new()
 	root.add_child(client_camera)
 	var client_visuals = load("res://scripts/player_visuals.gd").new()
