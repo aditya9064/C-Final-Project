@@ -11,6 +11,12 @@ FetchContent_MakeAvailable(godot_cpp)
 
 add_library(fireteam_godot SHARED src/register_types.cpp src/fireteam_session.cpp src/fireteam_team_session.cpp)
 target_link_libraries(fireteam_godot PRIVATE fireteam_core godot::cpp)
+# [LOCAL DIAGNOSTIC PATCH - not committed] GCC 15 + MinGW drops CRT intrinsics
+# without these; copied from develop's godot/cpp/CMakeLists.txt.
+if(MINGW)
+  target_link_options(fireteam_godot PRIVATE
+    -static-libgcc -static-libstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
+endif()
 set_target_properties(fireteam_godot PROPERTIES
   PREFIX ""
   OUTPUT_NAME "fireteam"
