@@ -60,7 +60,10 @@ bool Player::applyInput(const PlayerInput& input, float deltaSeconds) {
   const Vector3 right{cosYaw, 0.0f, sinYaw};
   const Vector3 forward{sinYaw, 0.0f, -cosYaw};
   const Vector3 movement = right * input.moveX + forward * input.moveZ;
-  position_ += movement * (moveSpeed_ * (crouching_ ? kCrouchSpeedFactor : 1.0f) * deltaSeconds);
+  const bool running = input.sprint && input.moveZ > 0.5f && !crouching_ &&
+                       !input.firePressed && !input.reloadPressed && !weapon_->reloading();
+  const float pace = crouching_ ? kCrouchSpeedFactor : (running ? 1.45f : 1.0f);
+  position_ += movement * (moveSpeed_ * pace * deltaSeconds);
 
   return input.firePressed;
 }

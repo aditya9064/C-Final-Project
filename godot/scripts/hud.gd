@@ -1,7 +1,9 @@
 extends CanvasLayer
 
 # Adapted from the HUD in Koushik's PR #20; only replicated state is displayed.
-const TEAL := Color("0faaa6")
+const MatchStyle := preload("res://scripts/match_style.gd")
+const SquadMap := preload("res://scripts/squad_map.gd")
+const TEAL := Color("#64d6d0")
 const ORANGE := Color("ff8b29")
 const PANEL_BG := Color(0.07, 0.08, 0.09, 0.72)
 const PHASE_NAMES := ["LOBBY / WAITING", "IN GAME", "MATCH OVER"]
@@ -18,6 +20,14 @@ var ammo_label: Label
 var damage_indicator: Label
 var hit_indicator: Label
 var hit_sound := AudioStreamPlayer.new()
+var map := SquadMap.new()
+var feed: Label
+var feed_time := 0.0
+var last_life: Array = []
+var hit_cross: Control
+var health_tint: ColorRect
+var score_mode: Label
+var reticle_arms: Array[Control] = []
 var hit_time := 0.0
 var previous_damage_dealt := 0
 var damage_time := 0.0
@@ -35,20 +45,42 @@ func _ready() -> void:
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
+	health_tint = ColorRect.new()
+	root.add_child(health_tint)
+	health_tint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	health_tint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var vignette := ShaderMaterial.new()
+	var shader := Shader.new()
+	shader.code = "shader_type canvas_item; void fragment(){float d=length((UV-vec2(0.5))*1.4); COLOR=vec4(0.63,0.055,0.025,smoothstep(0.30,0.96,d)*COLOR.a);}"
+	vignette.shader = shader
+	health_tint.material = vignette
 	_build_crosshair(root)
 	_build_matchbar(root)
 	_build_health(root)
 	_build_ammo(root)
-	damage_indicator = _label("TAKING DAMAGE", 22, Color(1.0, 0.3, 0.25))
-	damage_indicator.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	damage_indicator.position = Vector2(-85, 35)
-	damage_indicator.visible = false
+	root.add_child(map)
+	map.position = Vector2(24,22)
+	map.size = Vector2(154,112)
+	map.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	feed = _label("",14,MatchStyle.PAPER)
+	root.add_child(feed)
+	feed.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	feed.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	feed.offset_left = -265
+	feed.offset_right = -24
+	feed.offset_top = 25
+	damage_indicator = _label("TAKING FIRE",13,Color("#ffc3aa"))
 	root.add_child(damage_indicator)
-	hit_indicator = _label("", 24, Color(1.0, 0.9, 0.3))
-	hit_indicator.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	hit_indicator.position = Vector2(30, -40)
-	hit_indicator.visible = false
+	damage_indicator.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	damage_indicator.offset_left = -40
+	damage_indicator.offset_top = 52
+	damage_indicator.hide()
+	hit_indicator = _label("",15,MatchStyle.ACCENT)
 	root.add_child(hit_indicator)
+	hit_indicator.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	hit_indicator.offset_left = 22
+	hit_indicator.offset_top = -29
+	hit_indicator.hide()
 	hide()
 
 func _process(delta: float) -> void:
@@ -56,106 +88,132 @@ func _process(delta: float) -> void:
 	damage_indicator.visible = damage_time > 0.0
 	hit_time = maxf(0.0, hit_time - delta)
 	hit_indicator.visible = hit_time > 0.0
+	hit_cross.visible = hit_time > 0.70 and crosshair.visible
+	health_tint.modulate.a = minf(0.60, damage_time)
+	feed_time = maxf(0.0,feed_time-delta)
+	feed.visible = feed_time > 0.0
 
 
 func _panel() -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = PANEL_BG
-	style.set_corner_radius_all(6)
-	style.set_content_margin_all(10)
-	return style
-
+	return MatchStyle.panel(Color("#142023dc"),Color("#a8b2a2"),10)
 
 func _label(text: String, size: int, color: Color) -> Label:
-	var label := Label.new()
-	label.text = text
-	label.add_theme_font_size_override("font_size", size)
-	label.add_theme_color_override("font_color", color)
-	return label
-
+	var l := MatchStyle.label(text,size,color)
+	l.add_theme_constant_override("shadow_offset_x",1)
+	l.add_theme_constant_override("shadow_offset_y",1)
+	l.add_theme_color_override("font_shadow_color",Color("#12191dbb"))
+	return l
 
 func _build_crosshair(root: Control) -> void:
 	crosshair = Control.new()
+	root.add_child(crosshair)
 	crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(crosshair)
-	for direction in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
-		var arm := ColorRect.new()
-		arm.color = Color(1, 1, 1, 0.9)
-		arm.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		if direction.x != 0:
-			arm.size = Vector2(9, 2)
-			arm.position = Vector2(5 if direction.x > 0 else -14, -1)
-		else:
-			arm.size = Vector2(2, 9)
-			arm.position = Vector2(-1, 5 if direction.y > 0 else -14)
-		crosshair.add_child(arm)
+	for i in 4:
+		var line := ColorRect.new()
+		line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		line.color = Color("#f2f3dc")
+		crosshair.add_child(line)
+		reticle_arms.append(line)
+	hit_cross = Control.new()
+	crosshair.add_child(hit_cross)
+	hit_cross.rotation = PI*0.25
+	for i in 4:
+		var mark := Line2D.new()
+		var ray := Vector2.RIGHT.rotated(i*PI/2)
+		mark.points = PackedVector2Array([ray*5,ray*12])
+		mark.width = 2
+		mark.default_color = MatchStyle.ACCENT
+		hit_cross.add_child(mark)
+	hit_cross.hide()
+	set_reticle(false,false,0,0)
 
+func set_reticle(ads: bool, sprint: bool, motion: float, kick: float) -> void:
+	var gap := 4.0 + motion*3.0 + kick*120.0
+	for i in reticle_arms.size():
+		var arm := reticle_arms[i]
+		arm.visible = not ads and not sprint
+		var dir := Vector2.RIGHT.rotated(i*PI/2)
+		arm.size = Vector2(7,2) if i%2==0 else Vector2(2,7)
+		arm.position = (dir*(gap+3.5)-arm.size*0.5).round()
 
 func _build_matchbar(root: Control) -> void:
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", _panel())
+	root.add_child(panel)
+	panel.add_theme_stylebox_override("panel",_panel())
 	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	panel.position.y = 14
-	root.add_child(panel)
-	var column := VBoxContainer.new()
-	column.alignment = BoxContainer.ALIGNMENT_CENTER
-	panel.add_child(column)
-	phase_label = _label("LOBBY / WAITING", 16, Color.WHITE)
+	panel.offset_top = 18
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation",0)
+	panel.add_child(col)
+	score_mode = _label("TEAM DEATHMATCH  /  30",11,MatchStyle.ACCENT)
+	col.add_child(score_mode)
+	score_mode.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	phase_label = _label("",20,MatchStyle.PAPER)
+	col.add_child(phase_label)
 	phase_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	column.add_child(phase_label)
-	result_label = _label("", 16, Color.WHITE)
-	result_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	column.add_child(result_label)
-
+	result_label = _label("",15,MatchStyle.ACCENT)
+	col.add_child(result_label)
 
 func _build_health(root: Control) -> void:
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", _panel())
-	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	panel.position = Vector2(22, -22)
-	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	root.add_child(panel)
-	var column := VBoxContainer.new()
-	panel.add_child(column)
-	team_label = _label("", 14, TEAL)
-	column.add_child(team_label)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 10)
-	column.add_child(row)
-	health_bar = ProgressBar.new()
-	health_bar.show_percentage = false
-	health_bar.custom_minimum_size = Vector2(190, 18)
-	row.add_child(health_bar)
-	health_label = _label("", 20, Color.WHITE)
-	row.add_child(health_label)
-	var shield_row := HBoxContainer.new()
-	shield_row.add_theme_constant_override("separation", 10)
-	column.add_child(shield_row)
-	shield_bar = ProgressBar.new()
-	shield_bar.show_percentage = false
-	shield_bar.custom_minimum_size = Vector2(190, 18)
-	shield_row.add_child(shield_bar)
-	shield_label = _label("", 20, Color("69bbff"))
-	shield_row.add_child(shield_label)
+	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	panel.offset_left = 24
+	panel.offset_top = -105
+	panel.offset_bottom = -20
+	panel.add_theme_stylebox_override("panel",_panel())
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation",2)
+	panel.add_child(col)
+	team_label = _label("",12,TEAL)
+	col.add_child(team_label)
+	for title in ["HP","SH"]:
+		var row := HBoxContainer.new()
+		col.add_child(row)
+		var caption := _label(title,12,MatchStyle.MUTED)
+		caption.custom_minimum_size.x = 25
+		row.add_child(caption)
+		var bar := ProgressBar.new()
+		bar.show_percentage = false
+		bar.custom_minimum_size = Vector2(98,7)
+		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		bar.add_theme_stylebox_override("background",MatchStyle.panel(Color("#445457"),Color.TRANSPARENT,0))
+		bar.add_theme_stylebox_override("fill",MatchStyle.panel(MatchStyle.PAPER if title=="HP" else TEAL,Color.TRANSPARENT,0))
+		row.add_child(bar)
+		var value := _label("",14,MatchStyle.PAPER)
+		row.add_child(value)
+		if title=="HP":
+			health_bar=bar
+			health_label=value
+		else:
+			shield_bar=bar
+			shield_label=value
 
 func _build_ammo(root: Control) -> void:
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", _panel())
-	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	panel.position = Vector2(-22, -22)
-	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	root.add_child(panel)
-	ammo_label = _label("", 20, Color.WHITE)
-	panel.add_child(ammo_label)
+	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	panel.offset_right = -24
+	panel.offset_left = -177
+	panel.offset_top = -93
+	panel.offset_bottom = -20
+	panel.add_theme_stylebox_override("panel",_panel())
+	var col := VBoxContainer.new()
+	panel.add_child(col)
+	col.add_child(_label("CARBINE   /   AUTO",11,MatchStyle.ACCENT))
+	ammo_label = _label("",24,MatchStyle.PAPER)
+	col.add_child(ammo_label)
 
 
 func update_state(state: Dictionary, controls_active: bool) -> void:
 	var player_id: int = state.local_player_id
 	visible = state.active and (controls_active or (state.get("team_mode", false) and state.phase == 2)) and player_id >= 1 and player_id <= state.players.size()
 	if not visible:
+		last_life.clear()
+		feed_time = 0.0
 		previous_player_id = 0
 		damage_time = 0.0
 		damage_indicator.visible = false
@@ -201,9 +259,19 @@ func update_state(state: Dictionary, controls_active: bool) -> void:
 	shield_bar.value = player.shield
 	shield_label.text = str(player.shield)
 	ammo_label.text = "RELOADING" if player.reloading else "%d / %d" % [player.ammo, player.max_ammo]
+	map.show_squad(state)
+	score_mode.text = "TEAM DEATHMATCH   /   FIRST TO 30" if state.get("team_mode",false) else "COURTYARD   /   DUEL"
 	phase_label.text = PHASE_NAMES[state.phase]
 	if state.get("team_mode", false):
-		phase_label.text = "%s   %d - %d" % [phase_label.text, state.scores[0], state.scores[1]]
+		phase_label.text = "TEAL   %d - %d   ORANGE" % [state.scores[0],state.scores[1]]
+		var life := []
+		for i in state.players.size():
+			life.append(state.players[i].health > 0)
+			if last_life.size() == state.players.size() and last_life[i] and not life[i]:
+				var squad := "Teal" if i<3 else "Orange"
+				feed.text = "%s %02d   eliminated" % [squad,i%3+1]
+				feed_time = 2.4
+		last_life = life
 	result_label.text = ""
 	result_label.visible = state.phase == 2 and state.winner_id in [1, 2]
 	if result_label.visible:

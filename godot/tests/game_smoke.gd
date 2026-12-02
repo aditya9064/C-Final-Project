@@ -85,7 +85,7 @@ func _run() -> void:
 			if helmet != null:
 				var helmet_bounds: AABB = helmet.get_aabb()
 				var head_center: Vector3 = helmet.global_transform * helmet_bounds.get_center()
-				var body_origin: Vector3 = visuals.soldiers[i].get_parent().global_position
+				var body_origin: Vector3 = visuals.bodies[i].global_position
 				_check(head_center.y > body_origin.y + 1.4 and absf(head_center.x - body_origin.x) < 0.4,
 					"Soldier head must be upright above the body")
 		_check(_mesh_count(visuals.viewmodel) > 0, "Animated viewmodel is empty")
@@ -202,8 +202,15 @@ func _run() -> void:
 		visuals.update_view(movement_state, 0.016)
 		movement_state.players[1].health = 0
 		visuals.update_view(movement_state, 0.016)
-		_check(visuals.soldier_animations[1].current_animation == "idle",
-			"An eliminated player must stop jogging")
+		_check(visuals.soldier_animations[1].current_animation == "death" and visuals.soldiers[1].visible,
+			"An eliminated opponent must play the fall animation")
+		var fall_length: float = visuals.soldier_animations[1].get_animation("death").length
+		visuals.update_view(movement_state, fall_length + 0.05)
+		_check(not visuals.soldiers[1].visible, "The fallen model must hide after the clip ends")
+		movement_state.players[1].health = 100
+		visuals.update_view(movement_state, 0.016)
+		_check(visuals.soldiers[1].visible and visuals.soldier_animations[1].current_animation == "idle",
+			"A respawn must restore the visible standing model")
 	var client_camera := Camera3D.new()
 	root.add_child(client_camera)
 	var client_visuals = load("res://scripts/player_visuals.gd").new()
@@ -346,7 +353,7 @@ func _run() -> void:
 	click.pressed = true
 	game._input(click)
 	var local_tracer_seen := false
-	for _frame in range(8):
+	for _frame in range(5):
 		await physics_frame
 		local_tracer_seen = local_tracer_seen or visuals.find_child("ShotTracer", false, false) != null
 	_check(visuals.animation_player.current_animation == "fire", "Fire input must play the fire animation")
@@ -388,7 +395,7 @@ func _run() -> void:
 	for _frame in range(32):
 		await physics_frame
 	var held_ammo: int = game.session.get_state().players[0].ammo
-	_check(held_ammo <= 28 and held_ammo >= 27, "Held trigger must repeat at the rifle cadence")
+	_check(held_ammo <= 26 and held_ammo >= 25, "Held trigger must repeat at the rifle cadence")
 	click.pressed = false
 	game._input(click)
 	for _frame in range(20):
@@ -431,6 +438,8 @@ func _run() -> void:
 	client_camera.free()
 	game.free()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	# The mixer releases stopped WAV playbacks on its own thread after scene teardown.
+	await create_timer(0.15, true, false, true).timeout
 	if errors.is_empty():
 		print("FIRETEAM_GAME_SMOKE PASS: real arena, keyboard, mouse, first-person camera, session UI")
 		quit(0)

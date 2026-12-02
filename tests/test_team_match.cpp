@@ -104,10 +104,10 @@ TEST_CASE("Team damage ignores allies and respawns with full health and shield")
   CHECK(match.player(3)->health() == 75);
   match.applyDamage(0, 3, 75);
   CHECK(match.score(0) == 1);
-  CHECK(match.respawnRemaining(3) == doctest::Approx(10.0f));
+  CHECK(match.respawnRemaining(3) == doctest::Approx(4.0f));
   match.applyDamage(0, 3, 200);
   CHECK(match.score(0) == 1);
-  match.step(9.9f);
+  match.step(3.9f);
   CHECK_FALSE(match.player(3)->isAlive());
   match.step(0.11f);
   CHECK(match.player(3)->health() == 100);

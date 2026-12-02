@@ -248,6 +248,7 @@ void MatchSession::simulate(float deltaSeconds) {
         !standResolver_(static_cast<std::uint32_t>(i + 1), previous)) {
       input.crouch = true;
     }
+    input.sprint = input.sprint && !pending.fire && !pending.reload;
     player.applyInput(input, deltaSeconds);
     player.applyVerticalMotion(std::exchange(pending.jump, false), deltaSeconds);
     const auto desired = player.position();

@@ -168,6 +168,13 @@ func _show_explosion(center: Vector3) -> void:
 	effect.name = "GrenadeExplosion"
 	add_child(effect)
 	effect.global_position = center
+	var boom := AudioStreamPlayer3D.new()
+	boom.stream = preload("res://assets/audio/blast.wav")
+	boom.unit_size = 8
+	boom.max_distance = 70
+	boom.volume_db = -6
+	effect.add_child(boom)
+	boom.play()
 	var flash_material := StandardMaterial3D.new()
 	flash_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	flash_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA

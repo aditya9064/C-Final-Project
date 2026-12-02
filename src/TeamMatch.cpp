@@ -59,11 +59,13 @@ void TeamMatch::spawn(std::size_t slot) {
 
 void TeamMatch::resetBot(std::size_t slot) {
   const float side = slot < TeamLobby::kTeamSize ? -1.0f : 1.0f;
-  const float lane = static_cast<float>(static_cast<int>(slot % TeamLobby::kTeamSize) - 1) * 2.0f;
-  bots_[slot] = Bot{{Vector3{side * 18.0f, 0, lane},
-                     Vector3{side * 12.0f, 0, lane},
-                     Vector3{side * 12.0f, 0, lane + side * 4.0f},
-                     Vector3{side * 18.0f, 0, lane + side * 4.0f}},
+  // Each opening leads to a different route through the freight yard.
+  const std::array<float, 3> lanes{-11.0f, -4.6f, 10.5f};
+  const float lane = lanes[slot % TeamLobby::kTeamSize] * side;
+  bots_[slot] = Bot{{Vector3{side * 17.5f, 0, lane},
+                     Vector3{side * 6.5f, 0, lane},
+                     Vector3{-side * 6.5f, 0, lane},
+                     Vector3{-side * 14.0f, 0, lane}},
                     7.0f + static_cast<float>(slot) * 1.5f};
 }
 
@@ -265,6 +267,7 @@ void TeamMatch::step(float deltaSeconds) {
           !standResolver_(i, previous)) {
         input.crouch = true;
       }
+      input.sprint = input.sprint && !pending.fire && !pending.reload;
       player.applyInput(input, deltaSeconds);
       player.applyVerticalMotion(std::exchange(pending.jump, false), deltaSeconds);
       const auto desired = player.position();

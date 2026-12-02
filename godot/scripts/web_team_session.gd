@@ -67,8 +67,8 @@ func restart_match() -> bool:
 
 
 func set_input(x: float, z: float, yaw: float, pitch: float, fire: bool,
-		reload: bool, grenade: bool, crouch: bool, jump: bool) -> bool:
-	return _send({"type": "input", "input": [x, z, yaw, pitch, fire, reload, grenade, crouch, jump]})
+		reload: bool, grenade: bool, crouch: bool, jump: bool, sprint: bool = false) -> bool:
+	return _send({"type": "input", "input": [x, z, yaw, pitch, fire, reload, grenade, crouch, jump, sprint]})
 
 
 func get_state() -> Dictionary:

@@ -154,17 +154,17 @@ func _handle_message(peer: Dictionary, text: String) -> bool:
 			if state.phase != 1 or (not peer.owner and not state.connected):
 				return true
 			return peer.session.set_input(input[0], input[1], input[2], input[3],
-				input[4], input[5], input[6], input[7], input[8])
+				input[4], input[5], input[6], input[7], input[8], input[9] if input.size() == 10 else false)
 	return false
 
 
 func _valid_input(input) -> bool:
-	if not input is Array or input.size() != 9:
+	if not input is Array or input.size() not in [9, 10]:
 		return false
 	for i in range(4):
 		if not (input[i] is int or input[i] is float) or not is_finite(float(input[i])):
 			return false
-	for i in range(4, 9):
+	for i in range(4, input.size()):
 		if not input[i] is bool:
 			return false
 	return absf(input[0]) <= 1.0 and absf(input[1]) <= 1.0 \

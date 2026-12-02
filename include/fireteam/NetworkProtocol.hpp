@@ -53,7 +53,7 @@ struct TeamSnapshot {
 
 class NetworkProtocol {
  public:
-  // Version 6 uses little-endian integers and IEEE-754 32-bit floats.
+  // Version 7 uses little-endian integers and IEEE-754 32-bit floats.
   static constexpr std::size_t kClientInputPacketSize = 28;
   static constexpr std::size_t kGameSnapshotPacketSize = 172;
   static constexpr std::size_t kTeamSnapshotPacketSize = 560;

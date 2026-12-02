@@ -1,11 +1,14 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://scripts/game.gd" id="1"]
 [ext_resource type="PackedScene" path="res://scenes/arena.tscn" id="2"]
+
+[ext_resource type="Script" path="res://scripts/strike_yard.gd" id="3"]
 
 [node name="FireteamTeamGame" type="Node3D"]
 script = ExtResource("1")
 team_mode = true
 
 [node name="Arena" parent="." instance=ExtResource("2")]
+script = ExtResource("3")
 show_qa_mannequins = false

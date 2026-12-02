@@ -16,7 +16,7 @@ namespace fireteam {
 class TeamMatch {
  public:
   static constexpr int kWinningScore = 30;
-  static constexpr float kRespawnSeconds = 10.0f;
+  static constexpr float kRespawnSeconds = 4.0f;
   static constexpr float kInputTimeoutSeconds = 0.25f;
 
   using CollisionResolver = std::function<Vector3(std::size_t, Vector3)>;

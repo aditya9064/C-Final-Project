@@ -52,7 +52,7 @@ PlayerInput Bot::think(Vector3 position, Vector3 target, bool targetVisible,
     input.yaw = std::atan2(direction.x, -direction.z);
     input.pitch = std::atan2(heightDifference, direction.length());
     input.moveX = 0.5f * static_cast<float>(strafeDirection_);
-    input.moveZ = direction.length() > 17.0f ? 0.3f : 0.0f;
+    input.moveZ = direction.length() > 17.0f ? 0.55f : (direction.length() < 5.0f ? -0.3f : 0.0f);
     if (sightTime_ >= 1.5f && grenadeCooldown_ <= 0.0f &&
         direction.length() >= 10.0f && direction.length() <= 19.0f) {
       input.grenadePressed = true;
@@ -66,7 +66,8 @@ PlayerInput Bot::think(Vector3 position, Vector3 target, bool targetVisible,
                                  2.0f * pi);
       ++shotIndex_;
       input.firePressed = true;
-      fireCooldown_ = 1.2f;
+      // Short volleys alternate with a readable pause between attacks.
+      fireCooldown_ = shotIndex_ % 3 == 0 ? 1.05f : 0.21f;
     }
     wasMoving_ = true;
     return input;

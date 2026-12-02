@@ -30,15 +30,16 @@ For core-only builds use `-DFIRETEAM_BUILD_GODOT=OFF`.
 
 ## Controls and scope
 
-Host/join and **Solo vs bot** buttons are available on launch for the original
-duel. Its solo mode does not accept a human client. Choose **Switch to 3v3**
-for a team lobby or solo 3v3. In the team lobby, the host presses **Start
-match (host)**; open allied slots become bots and late friends replace them.
-At 30 team eliminations the host can start a rematch. Respawns take 10 seconds
-and restore 100 health and 100 shield. WASD moves on the ground plane;
-mouse looks, Esc opens the menu, and clicking outside the menu recaptures the
-mouse. Holding left-click fires at the rifle's cooldown rate. Hold right-click to aim through the iron sights. R reloads a partially
-used magazine; G throws a grenade; Space jumps; hold C or Ctrl to crouch. Crouching slows
+The default menu opens Strike Yard. Deploy plays 3v3 with bots. Play over LAN
+opens the host and join controls. The host starts the match, and late friends
+replace allied bots. Switch to Courtyard duel for two-player or solo
+elimination. Command-line host/join selects the duel by default. Add `--team`
+to host or join Strike Yard. At 30 team eliminations the host can start a
+rematch. After four seconds, team players respawn with 100 health and 100 shield.
+Move with WASD, sprint forward with Shift, and look around with the mouse.
+Esc opens the menu. During a match, clicking outside it returns to play.
+Hold left-click to fire or right-click to aim through the iron sights.
+R reloads, G throws a grenade, and Space jumps. Hold C or Ctrl to crouch. Crouching slows
 movement, lowers the camera and hitbox, and prevents standing under low cover.
 Confirmed local and remote shots show
 short-lived cosmetic tracers based on replicated aim; network timing can make
@@ -66,7 +67,7 @@ Mouse look updates the local camera as input arrives. The host camera interpolat
 between physics positions every rendered frame. Joining cameras smooth received positions.
 Shots still use authoritative collision bodies, so the smoothed visual and
 hitbox may differ slightly.
-Stride speed comes from observed movement. Grenade throws and deaths have no dedicated clips.
+Stride speed comes from observed movement. Remote players play their fall animation on elimination.
 Both teams use the same first-person viewmodel. It plays draw, fire, and
 reload animations when the authoritative state confirms them. Capsules remain
 as collision shapes.
@@ -81,7 +82,7 @@ Movement is host authoritative, with no client prediction yet. Walls/cover
 block movement and jumping through Godot physics; the host simulates gravity
 and landing. There is no client-side movement prediction.
 
-The rifle uses 25 damage, 300 m range, and a 0.25 s cooldown, adapted from
+The rifle uses 25 damage, 300 m range, and a 0.12 s cooldown, adapted from
 Khushal's PR #16. Each player has a 30-round magazine and a two-second reload
 with unlimited spare ammunition. A host-side ray starts at the player's eye,
 uses their requested yaw and pitch, and checks arena geometry and player
@@ -125,7 +126,7 @@ Public hosting and internet play remain unverified.
 `FireteamSession` methods available to Godot:
 
 - `host_game(port)` / `host_solo()` / `join_game(address, port)` / `stop_game()`.
-- `set_input(move_x, move_z, yaw, pitch, fire, reload = false, grenade = false, crouch = false, jump = false)`; normalized
+- `set_input(move_x, move_z, yaw, pitch, fire, reload = false, grenade = false, crouch = false, jump = false, sprint = false)`; normalized
   movement, angles in radians. Positive yaw rotates toward +X, positive pitch
   looks up. Fire, reload, grenade, and jump are one-shot requests; crouch is held.
 - `get_state()` returns `local_player_id`, `port`, `host`, `active`,
@@ -134,7 +135,7 @@ Public hosting and internet play remain unverified.
   `max_health`, `shield`, `max_shield`, `ammo`, `max_ammo`, `reloading`,
   `shots_fired`, `crouching`, `damage_dealt`). Positions are
   feet in metres; player ID zero is an empty slot. `grenades` has two active
-  flags and positions, one per player. The wire protocol is version 6; both
+  flags and positions, one per player. The wire protocol is version 7; both
   peers must run this version.
 - `damage_player(player_id, amount, attacker_id = 0)` is host-only. The combat handler calls it
   only after a host-side raycast; clients never supply hits or damage.

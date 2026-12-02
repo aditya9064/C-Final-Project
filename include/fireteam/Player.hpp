@@ -18,6 +18,7 @@ struct PlayerInput {
   bool grenadePressed = false;
   bool crouch = false;
   bool jumpPressed = false;
+  bool sprint = false;
 };
 
 bool isValidPlayerInput(const PlayerInput& input) noexcept;

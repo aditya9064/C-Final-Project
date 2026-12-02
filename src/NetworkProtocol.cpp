@@ -1,4 +1,5 @@
 #include "fireteam/NetworkProtocol.hpp"
+#include "fireteam/TeamMatch.hpp"
 
 #include <bit>
 #include <algorithm>
@@ -10,7 +11,7 @@ namespace fireteam {
 namespace {
 
 constexpr std::array<std::uint8_t, 4> kMagic{'F', 'T', 'S', 'K'};
-constexpr std::uint8_t kVersion = 6;
+constexpr std::uint8_t kVersion = 7;
 constexpr std::uint8_t kClientInputType = 1;
 constexpr std::uint8_t kGameSnapshotType = 2;
 constexpr std::uint8_t kTeamSnapshotType = 3;
@@ -181,7 +182,7 @@ void validateTeamSnapshot(const TeamSnapshot& snapshot) {
       throw std::invalid_argument("Invalid team player slot");
     }
     const float remaining = snapshot.respawnRemaining[i];
-    if (!std::isfinite(remaining) || remaining < 0.0f || remaining > 10.0f ||
+    if (!std::isfinite(remaining) || remaining < 0.0f || remaining > TeamMatch::kRespawnSeconds ||
         (player.health > 0 && remaining != 0.0f) ||
         (snapshot.phase == MatchPhase::Lobby && remaining != 0.0f) ||
         (snapshot.phase != MatchPhase::Lobby && player.health == 0 && remaining <= 0.0f)) {
@@ -208,7 +209,7 @@ NetworkProtocol::encodeClientInput(const ClientInput& input) {
   packet[24] = input.firePressed ? 1 : 0;
   packet[25] = input.reloadPressed ? 1 : 0;
   packet[26] = input.grenadePressed ? 1 : 0;
-  packet[27] = (input.crouch ? 1 : 0) | (input.jumpPressed ? 2 : 0);
+  packet[27] = (input.crouch ? 1 : 0) | (input.jumpPressed ? 2 : 0) | (input.sprint ? 4 : 0);
   return packet;
 }
 
@@ -216,7 +217,7 @@ ClientInput NetworkProtocol::decodeClientInput(
     std::span<const std::uint8_t> packet) {
   validateHeader(packet, kClientInputPacketSize, kClientInputType);
   if (packet[24] > 1 || packet[25] > 1 || packet[26] > 1 ||
-      packet[27] > 3) {
+      packet[27] > 7) {
     throw std::invalid_argument("Client input has invalid button data");
   }
 
@@ -230,6 +231,7 @@ ClientInput NetworkProtocol::decodeClientInput(
       .grenadePressed = packet[26] != 0,
       .crouch = (packet[27] & 1) != 0,
       .jumpPressed = (packet[27] & 2) != 0,
+      .sprint = (packet[27] & 4) != 0,
   };
   validateInput(input);
   return input;

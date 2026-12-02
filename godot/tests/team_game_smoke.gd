@@ -193,10 +193,10 @@ func _run() -> void:
 	await physics_frame
 	await physics_frame
 	combat._on_shot_fired(1, PI / 2.0, 0.0, 25, 300.0)
-	_check(probe.get_state().players[3].shield == 75, "Shot must damage an opponent's shield")
+	_check(probe.get_state().players[3].shield == 100, "Central freight must block the spawn-to-spawn shot")
 	var enemy: Vector3 = probe.get_state().players[3].position
 	combat._explode(enemy + Vector3.UP, 1)
-	_check(probe.get_state().players[3].health == 75, "Grenade blast must damage opponent")
+	_check(probe.get_state().players[3].shield == 0 and probe.get_state().players[3].health == 100, "Grenade blast must remove the opponent shield")
 	_check(probe.get_state().players[1].health == 100 and probe.get_state().players[1].shield == 100,
 		"Team grenade must not damage allies")
 	await _check_crouch_clearance(probe, "TeamPlayer1")

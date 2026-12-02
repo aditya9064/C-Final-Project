@@ -103,3 +103,13 @@ TEST_CASE("Shield absorbs damage before health through an Entity reference") {
   entity.applyDamage(0);
   CHECK(player.health() == 75);
 }
+
+TEST_CASE("Sprint speeds up forward movement and crouch takes precedence") {
+  Player player{Vector3{}, 100};
+  player.applyInput(PlayerInput{.moveZ = 1.0f, .sprint = true}, 1.0f);
+  CHECK(player.position().z == doctest::Approx(-7.25f));
+  player.applyInput(PlayerInput{.moveZ = 1.0f, .crouch = true, .sprint = true}, 1.0f);
+  CHECK(player.position().z == doctest::Approx(-10.25f));
+  player.applyInput(PlayerInput{.moveZ = -1.0f, .sprint = true}, 1.0f);
+  CHECK(player.position().z == doctest::Approx(-5.25f));
+}

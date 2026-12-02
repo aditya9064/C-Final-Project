@@ -102,7 +102,7 @@ TEST_CASE("Solo match patrols, engages and restarts without a network peer") {
   for (int i = 0; i < 12; ++i) {
     host.step(0.1f);
   }
-  CHECK(shots == 2);
+  CHECK(shots == 3);
   host.applyDamage(2, 200);
   CHECK(host.winnerId() == 1);
   host.rematch();

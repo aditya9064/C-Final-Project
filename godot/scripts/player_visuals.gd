@@ -21,6 +21,11 @@ const VIEWMODEL_HIP := Vector3(0.23, -0.22, -0.38)
 const VIEWMODEL_ADS := Vector3(-0.058, 0.006, -0.38)
 
 var soldiers: Array[Node3D] = []
+var bodies: Array[CollisionObject3D] = []
+var death_time: Array[float] = []
+var step_distance: Array[float] = []
+var world_steps: Array[AudioStreamPlayer3D] = []
+var reload_audio := AudioStreamPlayer.new()
 var soldier_animations: Array[AnimationPlayer] = []
 var upper_animations: Array[AnimationPlayer] = []
 var stride_directions: Array[StrideDirection] = []
@@ -45,19 +50,26 @@ var muzzle_bone := -1
 var local_shot := AudioStreamPlayer.new()
 var remote_shots: Array[AudioStreamPlayer3D] = []
 var tracer_material := StandardMaterial3D.new()
+var flash_mesh := QuadMesh.new()
 
 
 func setup(session: Node3D, camera: Camera3D) -> bool:
 	view_camera = camera
+	var flash_material := ShaderMaterial.new()
+	flash_material.shader = preload("res://scripts/muzzle_flash.gdshader")
+	flash_mesh.material = flash_material
 	tracer_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	tracer_material.albedo_color = Color(1.0, 0.82, 0.38)
 	local_shot.stream = RIFLE_SOUND
 	local_shot.volume_db = -8
 	add_child(local_shot)
+	reload_audio.stream = preload("res://assets/audio/reload.wav")
+	reload_audio.volume_db = -11
+	add_child(reload_audio)
 	var team_mode: bool = session.get_state().get("team_mode", false)
 	for index in range(6 if team_mode else 2):
 		var body_name := "TeamPlayer%d" % (index + 1) if team_mode else ("HostPlayer" if index == 0 else "ClientPlayer")
-		var body := session.get_node(body_name) as Node3D
+		var body := session.get_node(body_name) as CollisionObject3D
 		# The C++ capsule remains the collision shape; only its debug mesh is hidden.
 		for child in body.get_children():
 			if child is MeshInstance3D:
@@ -67,7 +79,18 @@ func setup(session: Node3D, camera: Camera3D) -> bool:
 		var soldier := _make_soldier(SOLDIERS[model_index], WEAPONS[model_index])
 		if soldier == null:
 			return false
-		body.add_child(soldier)
+		add_child(soldier)
+		soldier.hide()
+		bodies.append(body)
+		death_time.append(0.0)
+		step_distance.append(0.0)
+		var steps := AudioStreamPlayer3D.new()
+		steps.stream = preload("res://assets/audio/step.wav")
+		steps.unit_size = 4
+		steps.max_distance = 19
+		steps.volume_db = -12
+		body.add_child(steps)
+		world_steps.append(steps)
 		var audio := AudioStreamPlayer3D.new()
 		audio.stream = RIFLE_SOUND
 		audio.unit_size = 5
@@ -77,6 +100,16 @@ func setup(session: Node3D, camera: Camera3D) -> bool:
 		audio.position.y = 1.4
 		remote_shots.append(audio)
 		# Keep presentation independent of the authoritative collision body.
+		if team_mode and index < 3:
+			var ally := Label3D.new()
+			ally.text = "◆"
+			ally.font_size = 36
+			ally.pixel_size = 0.004
+			ally.outline_size = 3
+			ally.modulate = Color("#6ee5df")
+			ally.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			body.add_child(ally)
+			ally.position.y = 2.08
 		soldier.top_level = true
 		soldiers.append(soldier)
 		motion_remaining.append(0.0)
@@ -123,6 +156,7 @@ func update_view(state: Dictionary, delta: float = 0.0) -> void:
 		if should_show:
 			animation_player.play("draw_first")
 		else:
+			reload_audio.stop()
 			animation_player.stop()
 
 
@@ -134,6 +168,15 @@ func _update_soldiers(state: Dictionary, delta: float) -> void:
 		var stride := stride_directions[index]
 		var alive: bool = state.active and state.phase == 1 and player.id == index + 1 and player.health > 0
 		if not alive:
+			var fallen: bool = state.active and state.phase != 0 and player.id == index+1 and player.health <= 0 and player.id != state.local_player_id
+			if fallen and visual_initialized[index]:
+				legs.speed_scale = 1.0
+				legs.play("death",0.08)
+				upper.play("death",0.08)
+				death_time[index] = legs.get_animation("death").length
+			death_time[index] = maxf(0.0,death_time[index]-delta) if fallen else 0.0
+			soldiers[index].visible = death_time[index] > 0.0
+			step_distance[index] = 0.0
 			has_shot_count[index] = false
 			last_reloading[index] = false
 			visual_initialized[index] = false
@@ -141,13 +184,15 @@ func _update_soldiers(state: Dictionary, delta: float) -> void:
 			motion_remaining[index] = 0.0
 			sample_age[index] = 0.0
 			stride.reset()
-			if legs.current_animation != "idle":
+			if death_time[index] <= 0.0 and legs.current_animation != "idle":
 				legs.play("idle")
-			if upper.current_animation != "idle":
+			if death_time[index] <= 0.0 and upper.current_animation != "idle":
 				upper.play("idle")
 			continue
 
-		var space := soldiers[index].get_parent().get_parent() as Node3D
+		death_time[index] = 0.0
+		soldiers[index].visible = player.id != state.local_player_id
+		var space := bodies[index].get_parent() as Node3D
 		var target: Vector3 = space.to_global(player.position)
 		var yaw: float = -player.yaw + space.global_rotation.y
 		visual_scale_targets[index] = soldier_scales[index] * Vector3(1.0, 1.1 / 1.8 if player.crouching else 1.0, 1.0)
@@ -163,6 +208,11 @@ func _update_soldiers(state: Dictionary, delta: float) -> void:
 		else:
 			sample_age[index] += delta
 			var offset := target - visual_targets[index]
+			if soldiers[index].visible and absf(offset.y) < 0.04:
+				step_distance[index] += Vector2(offset.x,offset.z).length()
+				if step_distance[index] >= 1.55:
+					step_distance[index] = fmod(step_distance[index],1.55)
+					world_steps[index].play()
 			offset.y = 0.0
 			if offset.length_squared() >= 0.000001 and sample_age[index] > 0:
 				var speed := offset.length() / sample_age[index]
@@ -232,7 +282,7 @@ func _show_shot(index: int, player: Dictionary, local: bool) -> void:
 		local_shot.play()
 	else:
 		remote_shots[index].play()
-	var body := soldiers[index].get_parent() as CollisionObject3D
+	var body := bodies[index]
 	var origin: Vector3 = (body.get_parent() as Node3D).to_global(player.position) + Vector3.UP * (0.92 if player.crouching else 1.63)
 	var yaw: float = player.yaw
 	var pitch: float = player.pitch
@@ -262,13 +312,45 @@ func _show_shot(index: int, player: Dictionary, local: bool) -> void:
 	var half_streak := axis * mesh.height * 0.5
 	tracer.global_position = start + half_streak
 	tracer.global_basis = Basis(Quaternion(Vector3.UP, axis))
+	var flash := MeshInstance3D.new()
+	flash.mesh = flash_mesh
+	flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	tracer.add_child(flash)
+	flash.top_level = true
+	flash.global_position = start + axis * 0.04
+	flash.global_basis = view_camera.global_basis.rotated(view_camera.global_basis.z, float(player.shots_fired) * 1.7)
+	flash.scale = Vector3.ONE * (0.16 if local else 0.31)
+	var blink := flash.create_tween()
+	blink.tween_property(flash,"scale",Vector3.ZERO,0.04)
 	var flight := tracer.create_tween()
 	flight.tween_property(tracer, "global_position", endpoint - half_streak, clampf(beam.length() / 500.0, 0.035, 0.08))
 	flight.tween_callback(tracer.queue_free)
+	if hit.has("position") and hit.get("collider") is StaticBody3D:
+		var spark := MeshInstance3D.new()
+		var shape := SphereMesh.new()
+		shape.radius = 0.05
+		shape.height = 0.1
+		shape.radial_segments = 6
+		shape.rings = 2
+		spark.mesh = shape
+		spark.material_override = tracer_material
+		spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		tracer.add_child(spark)
+		spark.top_level = true
+		spark.global_position = endpoint + hit.normal * 0.025
 
-func set_aiming(aiming: bool, delta: float) -> void:
+func set_aiming(aiming: bool, delta: float, sprinting := false, phase := 0.0, motion := 0.0) -> void:
 	var target := VIEWMODEL_ADS if aiming else VIEWMODEL_HIP
-	viewmodel.position = viewmodel.position.lerp(target, 1.0 - exp(-maxf(delta, 0.0) * 12.0))
+	var lean := 0.0
+	if not aiming:
+		var amount := motion * (1.6 if sprinting else 1.0)
+		target += Vector3(sin(phase)*0.010, absf(cos(phase))*0.011, 0.0)*amount
+		if sprinting:
+			target += Vector3(-0.045,-0.045,0.035)
+			lean = 0.18
+	var weight := 1.0 - exp(-maxf(delta,0.0)*16.0)
+	viewmodel.position = viewmodel.position.lerp(target,weight)
+	viewmodel.rotation.z = lerpf(viewmodel.rotation.z,lean,weight)
 
 
 func play_fire() -> void:
@@ -279,6 +361,7 @@ func play_fire() -> void:
 
 func play_reload() -> void:
 	if viewmodel.visible:
+		reload_audio.play()
 		animation_player.play("reload", 0.05, animation_player.get_animation("reload").length / 2.0)
 
 
@@ -293,10 +376,10 @@ func _split_animation_layers(legs: AnimationPlayer, skeleton: Skeleton3D, path: 
 		while next < torso_bones.size():
 			torso_bones.append_array(skeleton.get_bone_children(torso_bones[next]))
 			next += 1
-		for clip in ["idle", "walk", "jog", "aim_idle", "fire", "reload"]:
+		for clip in ["idle", "walk", "jog", "aim_idle", "fire", "reload", "death"]:
 			var source := legs.get_animation(clip)
 			for library in [lower, upper]:
-				if (library == lower and clip not in ["idle", "walk", "jog"]) or (library == upper and clip in ["walk", "jog"]):
+				if (library == lower and clip not in ["idle", "walk", "jog", "death"]) or (library == upper and clip in ["walk", "jog"]):
 					continue
 				var part := source.duplicate() as Animation
 				for i in range(part.get_track_count() - 1, -1, -1):
@@ -331,7 +414,7 @@ func _make_soldier(path: String, weapon_path: String) -> Node3D:
 		pivot.free()
 		return null
 	var player := players[0] as AnimationPlayer
-	for clip in ["idle", "walk", "jog", "aim_idle", "fire", "reload"]:
+	for clip in ["idle", "walk", "jog", "aim_idle", "fire", "reload", "death"]:
 		if not player.has_animation(clip):
 			push_error("Soldier model is missing animation '%s': %s" % [clip, path])
 			pivot.free()

@@ -40,8 +40,8 @@ void FireteamTeamSession::_bind_methods() {
   ClassDB::bind_method(D_METHOD("start_match"), &FireteamTeamSession::start_match);
   ClassDB::bind_method(D_METHOD("restart_match"), &FireteamTeamSession::restart_match);
   ClassDB::bind_method(D_METHOD("stop_game"), &FireteamTeamSession::stop_game);
-  ClassDB::bind_method(D_METHOD("set_input", "move_x", "move_z", "yaw", "pitch", "fire", "reload", "grenade", "crouch", "jump"),
-                       &FireteamTeamSession::set_input, DEFVAL(false), DEFVAL(false));
+  ClassDB::bind_method(D_METHOD("set_input", "move_x", "move_z", "yaw", "pitch", "fire", "reload", "grenade", "crouch", "jump", "sprint"),
+                       &FireteamTeamSession::set_input, DEFVAL(false), DEFVAL(false), DEFVAL(false));
   ClassDB::bind_method(D_METHOD("damage_player", "attacker", "target", "damage"),
                        &FireteamTeamSession::damage_player);
   ClassDB::bind_method(D_METHOD("damage_blast", "attacker", "damage"),
@@ -141,11 +141,11 @@ void FireteamTeamSession::stop_game() {
   synchronize_bodies();
 }
 bool FireteamTeamSession::set_input(double x, double z, double yaw, double pitch,
-                                    bool fire, bool reload, bool grenade, bool crouch, bool jump) {
+                                    bool fire, bool reload, bool grenade, bool crouch, bool jump, bool sprint) {
   try {
     session_.submitInput({static_cast<float>(x), static_cast<float>(z),
                           static_cast<float>(yaw), static_cast<float>(pitch),
-                          fire, reload, grenade, crouch, jump});
+                          fire, reload, grenade, crouch, jump, sprint});
     return true;
   } catch (const std::exception& error) { report_error(error); return false; }
 }

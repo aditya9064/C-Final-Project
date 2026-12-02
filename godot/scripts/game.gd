@@ -6,7 +6,8 @@ var session
 var camera: Camera3D
 var player_visuals: Node3D
 var hud: CanvasLayer
-var menu: VBoxContainer
+const MatchMenu := preload("res://scripts/match_menu.gd")
+var menu: MatchMenu
 var status: Label
 var address: LineEdit
 var port: SpinBox
@@ -23,6 +24,14 @@ var reload_pending := false
 var grenade_pending := false
 var jump_pending := false
 var aiming := false
+var sprinting := false
+var recoil := 0.0
+var movement_amount := 0.0
+var stride_phase := 0.0
+var last_feet := Vector3.ZERO
+var last_eye_height := 1.63
+var footstep: AudioStreamPlayer
+var step_index := 0
 # Input runs before the session's physics step. Presentation reads the resulting
 # body each render frame so moving and aiming do not jump at the physics rate.
 var camera_body: Node3D
@@ -38,7 +47,7 @@ var visual_reloading := false
 var last_error := ""
 var controls_active := false
 var was_active := false
-var was_team_in_game := false
+var was_in_game := false
 var web_mode := false
 
 func _ready() -> void:
@@ -67,7 +76,8 @@ func _ready() -> void:
 	camera.fov = 75
 	add_child(camera)
 	camera.current = true
-	camera.position = Vector3(-18, 1.63, 0)
+	camera.position = Vector3(-16, 9, 14)
+	camera.look_at(Vector3(1, 2, -1))
 	player_visuals = load("res://scripts/player_visuals.gd").new()
 	add_child(player_visuals)
 	if not player_visuals.setup(session, camera):
@@ -80,6 +90,10 @@ func _ready() -> void:
 	$Arena.set_process_input(false)
 	$Arena.set_process_unhandled_input(false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	footstep = AudioStreamPlayer.new()
+	footstep.stream = preload("res://assets/audio/step.wav")
+	footstep.volume_db = -13
+	add_child(footstep)
 	_build_menu()
 	hud = load("res://scenes/hud.tscn").instantiate()
 	add_child(hud)
@@ -97,82 +111,40 @@ func _ready() -> void:
 func _build_menu() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
-	menu = VBoxContainer.new()
-	menu.position = Vector2(20, 20)
-	menu.custom_minimum_size = Vector2(420, 0)
+	menu = MatchMenu.new()
 	layer.add_child(menu)
-	var title := Label.new()
-	title.text = "Fireteam: 3v3 LAN" if team_mode else "Fireteam: C++ LAN prototype"
-	if web_mode:
-		title.text = "Fireteam: 3v3 online"
-	menu.add_child(title)
-	address = LineEdit.new()
-	address.text = "127.0.0.1"
-	address.placeholder_text = "Host LAN address"
-	menu.add_child(address)
-	port = SpinBox.new()
-	port.min_value = 1
-	port.max_value = 65535
-	port.value = 28770 if web_mode else 27770
-	menu.add_child(port)
-	address.visible = not web_mode
-	port.visible = not web_mode
-	host_button = Button.new()
-	host_button.text = "Host"
-	host_button.pressed.connect(_start_host)
-	menu.add_child(host_button)
-	host_button.visible = not web_mode
-	solo_button = Button.new()
-	solo_button.text = "Solo 3v3" if team_mode else "Solo vs bot"
+	menu.setup(team_mode, web_mode)
+	status = menu.status
+	address = menu.address
+	port = menu.port
+	solo_button = menu.solo_button
+	host_button = menu.host_button
+	join_button = menu.join_button
+	start_button = menu.start_button
+	rematch_button = menu.rematch_button
 	solo_button.pressed.connect(_start_solo)
-	menu.add_child(solo_button)
-	solo_button.visible = not web_mode
-	join_button = Button.new()
-	join_button.text = "Join"
+	host_button.pressed.connect(_start_host)
 	join_button.pressed.connect(_start_join)
-	menu.add_child(join_button)
-	if team_mode:
-		start_button = Button.new()
-		start_button.text = "Start match (host)"
-		start_button.pressed.connect(func(): session.start_match())
-		menu.add_child(start_button)
-	rematch_button = Button.new()
-	rematch_button.text = "Rematch (host)"
+	start_button.pressed.connect(func(): session.start_match())
 	rematch_button.pressed.connect(func(): session.restart_match())
-	menu.add_child(rematch_button)
-	var leave := Button.new()
-	leave.text = "Disconnect"
-	leave.pressed.connect(func():
+	menu.resume.pressed.connect(_capture)
+	menu.leave.pressed.connect(func():
 		session.stop_game()
 		controls_active = false
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		menu.show()
 	)
-	menu.add_child(leave)
-	var mode := Button.new()
-	mode.text = "Switch to duel" if team_mode else "Switch to 3v3"
-	mode.pressed.connect(func():
+	menu.mode.pressed.connect(func():
 		session.stop_game()
 		get_tree().change_scene_to_file("res://scenes/game.tscn" if team_mode else "res://scenes/team_game.tscn")
 	)
-	menu.add_child(mode)
-	mode.visible = not web_mode
-	var instructions := Label.new()
-	instructions.text = "WASD: move | Mouse: look | Esc: menu\nHold left click: fire | Hold right click: aim | R: reload | G: grenade\nSpace: jump | Hold C or Ctrl: crouch\nThe host resolves shots, cover, and damage."
-	if web_mode:
-		instructions.text += "\nAfter the match starts, click outside this menu to play."
-	menu.add_child(instructions)
-	status = Label.new()
-	status.position = Vector2(20, 440)
-	layer.add_child(status)
 
 func _start_host() -> void:
 	if session.host_game(int(port.value)):
 		last_error = ""
 		yaw = PI / 2
 		pitch = 0
-		if not team_mode:
-			_capture()
+		menu.show()
 
 func _start_solo() -> void:
 	var started: bool
@@ -195,8 +167,7 @@ func _start_join() -> void:
 		last_error = ""
 		yaw = PI / 2 if team_mode else -PI / 2
 		pitch = 0
-		if not team_mode:
-			_capture()
+		menu.show()
 
 func _capture() -> void:
 	controls_active = true
@@ -229,7 +200,7 @@ func _input(event: InputEvent) -> void:
 		var motion: Vector2 = event.screen_relative if event.screen_relative != Vector2.ZERO else event.relative
 		yaw = wrapf(yaw + motion.x * sensitivity, -PI, PI)
 		pitch = clampf(pitch - motion.y * sensitivity, -1.5, 1.5)
-		camera.rotation = Vector3(pitch, -yaw, 0)
+		camera.rotation = Vector3(clampf(pitch + recoil,-1.5,1.5), -yaw, 0)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
 		aiming = event.pressed and controls_active and session.get_state().phase == 1
 	elif event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_R:
@@ -247,28 +218,50 @@ func _input(event: InputEvent) -> void:
 		elif controls_active:
 			trigger_held = true
 			fire_pending = true
-		elif session.get_state().active and not menu.get_global_rect().has_point(event.position):
+		elif session.get_state().phase == 1 and not menu.get_global_rect().has_point(event.position):
 			_capture()
 
 func _process(delta: float) -> void:
 	if camera == null or player_visuals == null:
 		return
-	camera.fov = lerpf(camera.fov, 45.0 if aiming else 75.0, 1.0 - exp(-delta * 16.0))
-	player_visuals.set_aiming(aiming, delta)
+	var target_fov := 49.0 if aiming else (85.0 if sprinting else 77.0)
+	camera.fov = lerpf(camera.fov, target_fov, 1.0 - exp(-delta * 16.0))
+	recoil = move_toward(recoil, 0.0, delta * (0.12 if trigger_held else 0.22))
+	if camera_body != null:
+		camera.rotation = Vector3(clampf(pitch + recoil,-1.5,1.5),-yaw,0)
+	player_visuals.set_aiming(aiming, delta, sprinting, stride_phase, movement_amount)
+	hud.set_reticle(aiming, sprinting, movement_amount, recoil)
 	if camera_body == null:
 		return
 	var feet := camera_body.position
-	var eye := Vector3.UP * camera_eye_height
+	if camera_snap:
+		last_eye_height = camera_eye_height
+	last_eye_height = move_toward(last_eye_height,camera_eye_height,delta * 9.0)
+	var eye := Vector3.UP * last_eye_height
 	var target := feet + eye
 	if camera_snap or camera_tick_start.distance_squared_to(feet) > 4.0 or camera.position.distance_squared_to(target) > 4.0:
 		camera.position = target
 		camera_snap = false
+		last_feet = feet
+		recoil = 0.0
+		stride_phase = 0.0
 	elif camera_host:
 		camera.position = camera_tick_start.lerp(feet, Engine.get_physics_interpolation_fraction()) + eye
 	else:
 		# LAN/browser snapshots can arrive several ticks apart. Bound the visual
 		# correction and leave the host's collision body in charge of movement.
 		camera.position = target + ((camera.position - target) * exp(-delta * 32.0)).limit_length(0.12)
+
+	var travel := Vector2(feet.x-last_feet.x,feet.z-last_feet.z).length()
+	if camera_sample_valid and travel < 0.6 and absf(feet.y-last_feet.y) < 0.012 and controls_active:
+		stride_phase += travel * (3.2 if sprinting else 3.7)
+		var step := floori(stride_phase / PI)
+		if step != step_index and travel > 0.001:
+			footstep.pitch_scale = 0.96 if step % 2 else 1.04
+			footstep.volume_db = -10 if sprinting else (-20 if camera_eye_height < 1.0 else -15)
+			footstep.play()
+		step_index = step
+	last_feet = feet
 
 func _physics_process(delta: float) -> void:
 	if session == null:
@@ -279,16 +272,15 @@ func _physics_process(delta: float) -> void:
 		aiming = false
 		trigger_held = false
 		fire_pending = false
-	if team_mode:
-		var in_game: bool = state.active and state.phase == 1 and state.local_player_id > 0
-		if in_game and not was_team_in_game and not web_mode:
-			_capture()
-		elif was_team_in_game and state.phase == 2:
-			controls_active = false
-			aiming = false
-			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-			menu.show()
-		was_team_in_game = in_game
+	var in_game: bool = state.active and state.phase == 1 and state.local_player_id > 0
+	if in_game and not was_in_game and not web_mode:
+		_capture()
+	elif was_in_game and state.phase == 2:
+		controls_active = false
+		aiming = false
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		menu.show()
+	was_in_game = in_game
 	player_visuals.update_view(state, delta)
 	_update_weapon_animation(state)
 	hud.update_state(state, controls_active)
@@ -298,7 +290,10 @@ func _physics_process(delta: float) -> void:
 	rematch_button.disabled = not state.host or state.phase != 2
 	if team_mode:
 		start_button.disabled = not state.host or state.phase != 0
-	status.visible = not state.active or not last_error.is_empty() or (team_mode and state.phase == 0)
+	menu.set_match(state.active, state.phase, state.host)
+	status.visible = not last_error.is_empty() or (state.active and state.phase != 1)
+	if state.active and state.phase == 2:
+		status.text = ["Draw", "Teal wins", "Orange wins"][state.winner_id] if state.winner_id in [0,1,2] else "Match complete"
 	if not state.active:
 		if was_active:
 			controls_active = false
@@ -310,13 +305,20 @@ func _physics_process(delta: float) -> void:
 			menu.show()
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		camera_body = null
+		sprinting = false
+		movement_amount = 0.0
 		camera_sample_valid = false
+		if was_active:
+			camera.position = Vector3(-16, 9, 14)
+			camera.look_at(Vector3(1, 2, -1))
 		was_active = false
 		status.text = last_error if not last_error.is_empty() else (
 			"Not connected. Select Join to enter the match." if web_mode
 			else "Not connected. Host or join a LAN match.")
 		return
 	was_active = true
+	if not team_mode and state.phase == 0:
+		status.text = "Waiting for an opponent…" if state.host else "Connecting to host…"
 	if team_mode and state.phase == 0:
 		if not state.host and not state.connected:
 			status.text = "Connecting to host..."
@@ -335,14 +337,19 @@ func _physics_process(delta: float) -> void:
 		var crouch: bool = controls_active and state.phase == 1 and (
 			Input.is_key_pressed(KEY_CTRL) or Input.is_physical_key_pressed(KEY_CTRL)
 			or Input.is_physical_key_pressed(KEY_C))
-		session.set_input(move.x, move.y, yaw, pitch, fire_pending or trigger_held, reload_pending, grenade_pending, crouch, jump_pending)
+		var alive: bool = local_id > 0 and state.players[local_id-1].health > 0
+		sprinting = controls_active and alive and move.y > 0.5 and Input.is_physical_key_pressed(KEY_SHIFT) and not (aiming or crouch or trigger_held or fire_pending or reload_pending or state.players[local_id-1].reloading)
+		if aiming:
+			move *= 0.62
+		movement_amount = move.length() if alive else 0.0
+		session.set_input(move.x, move.y, yaw, clampf(pitch + recoil,-1.5,1.5), fire_pending or trigger_held, reload_pending, grenade_pending, crouch, jump_pending, sprinting)
 	fire_pending = false
 	reload_pending = false
 	grenade_pending = false
 	jump_pending = false
 	if state.local_player_id != 0:
 		var player: Dictionary = state.players[state.local_player_id - 1]
-		var body := player_visuals.soldiers[local_id - 1].get_parent() as Node3D
+		var body := player_visuals.bodies[local_id - 1] as Node3D
 		var live: bool = state.phase == 1 and player.health > 0
 		camera_snap = camera_snap or camera_body != body or live != camera_sample_valid
 		camera_body = body
@@ -350,15 +357,7 @@ func _physics_process(delta: float) -> void:
 		camera_tick_start = body.position
 		camera_host = state.host
 		camera_eye_height = 0.92 if player.crouching else 1.63
-		camera.rotation = Vector3(pitch, -yaw, 0)
-		if not team_mode or state.phase != 0:
-			status.text = "Player %d | HP %d | %s | Winner %d" % [
-				state.local_player_id, player.health,
-				["Lobby / waiting", "In game", "Match over"][state.phase], state.winner_id
-			]
-		if not last_error.is_empty():
-			status.text += "\n" + last_error
-
+		camera.rotation = Vector3(clampf(pitch + recoil,-1.5,1.5), -yaw, 0)
 func _update_weapon_animation(state: Dictionary) -> void:
 	var id: int = state.local_player_id
 	if not state.active or id < 1 or id > state.players.size() or state.players[id - 1].id != id:
@@ -369,6 +368,7 @@ func _update_weapon_animation(state: Dictionary) -> void:
 	if visual_player_id == id and visual_phase == 1 and state.phase == 1:
 		if player.shots_fired != visual_shots:
 			player_visuals.play_fire()
+			recoil = minf(recoil + (0.015 if aiming else 0.027), 0.085)
 		elif player.reloading and not visual_reloading:
 			player_visuals.play_reload()
 	visual_player_id = id

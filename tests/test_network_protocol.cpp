@@ -30,14 +30,14 @@ TEST_CASE("Team snapshots round-trip six players, timers and assigned slot") {
   snapshot.players[1].crouching = true;
   snapshot.players[1].damageDealt = 125;
   snapshot.players[4].shield = 0;
-  snapshot.respawnRemaining[4] = 9.5f;
+  snapshot.respawnRemaining[4] = 3.5f;
   snapshot.grenades[2] = {true, Vector3{1, 2, 3}};
   const auto packet = NetworkProtocol::encodeTeamSnapshot(snapshot);
   const auto decoded = NetworkProtocol::decodeTeamSnapshot(packet);
   CHECK(decoded.localSlot == 1);
   CHECK(decoded.scores == snapshot.scores);
   CHECK(decoded.controllers == snapshot.controllers);
-  CHECK(decoded.respawnRemaining[4] == doctest::Approx(9.5f));
+  CHECK(decoded.respawnRemaining[4] == doctest::Approx(3.5f));
   CHECK(decoded.players[5].playerId == 6);
   CHECK(decoded.players[1].crouching);
   CHECK(decoded.players[1].damageDealt == 125);
@@ -84,6 +84,7 @@ TEST_CASE("Client input encodes and decodes movement and aim") {
       .grenadePressed = true,
       .crouch = true,
       .jumpPressed = true,
+      .sprint = true,
   };
 
   const auto packet = NetworkProtocol::encodeClientInput(input);
@@ -99,6 +100,7 @@ TEST_CASE("Client input encodes and decodes movement and aim") {
   CHECK(decoded.grenadePressed);
   CHECK(decoded.crouch);
   CHECK(decoded.jumpPressed);
+  CHECK(decoded.sprint);
 }
 
 TEST_CASE("Client input rejects invalid values on encode and decode") {
@@ -131,7 +133,7 @@ TEST_CASE("Client input rejects invalid values on encode and decode") {
   CHECK_THROWS_AS(NetworkProtocol::decodeClientInput(packet),
                   std::invalid_argument);
   packet = NetworkProtocol::encodeClientInput({});
-  packet[27] = 4;
+  packet[27] = 8;
   CHECK_THROWS_AS(NetworkProtocol::decodeClientInput(packet),
                   std::invalid_argument);
 

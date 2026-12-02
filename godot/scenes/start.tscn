@@ -1,0 +1,15 @@
+[gd_scene load_steps=2 format=3]
+
+[sub_resource type="GDScript" id="Startup"]
+script/source = "extends Node
+
+func _ready() -> void:
+	var args := OS.get_cmdline_user_args()
+	var inspect := \"--inspect\" in args or \"--view\" in args or \"--bench\" in args
+	var legacy_duel := (\"--host\" in args or \"--join\" in args) and not \"--team\" in args
+	var scene := \"res://scenes/game.tscn\" if inspect or legacy_duel else \"res://scenes/team_game.tscn\"
+	get_tree().change_scene_to_file.call_deferred(scene)
+"
+
+[node name="Start" type="Node"]
+script = SubResource("Startup")

@@ -24,7 +24,7 @@ class FireteamTeamSession : public godot::Node3D {
   bool restart_match();
   void stop_game();
   bool set_input(double x, double z, double yaw, double pitch, bool fire,
-                 bool reload, bool grenade, bool crouch = false, bool jump = false);
+                 bool reload, bool grenade, bool crouch = false, bool jump = false, bool sprint = false);
   bool damage_player(int attacker, int target, int damage);
   bool damage_blast(int attacker, const godot::Array& damage);
   bool set_grenade_state(int player, bool active, godot::Vector3 position);
