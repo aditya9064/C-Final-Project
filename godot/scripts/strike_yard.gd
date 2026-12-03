@@ -111,7 +111,7 @@ func _ready() -> void:
 		env.ssao_radius = 0.85
 		env.ssao_intensity = 1.5
 		env.ssao_detail = 0.4
-	if _sun.shadow_enabled:
+	if _sun.shadow_enabled and not OS.has_feature("web"):
 		_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 		_sun.directional_shadow_split_1 = 0.38
 		_sun.directional_shadow_max_distance = 76

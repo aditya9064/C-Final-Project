@@ -81,6 +81,11 @@ func setup(session: Node3D, camera: Camera3D) -> bool:
 		if soldier == null:
 			return false
 		add_child(soldier)
+		if OS.has_feature("web"):
+			# Stop evaluating both animation layers when this rig is outside the view.
+			var on_screen := VisibleOnScreenEnabler3D.new()
+			on_screen.aabb = AABB(Vector3(-1.4, -0.25, -1.4), Vector3(2.8, 2.8, 2.8))
+			soldier.add_child(on_screen)
 		soldier.hide()
 		bodies.append(body)
 		death_time.append(0.0)
