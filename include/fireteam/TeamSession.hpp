@@ -24,7 +24,8 @@ class TeamSession {
   ~TeamSession();
   void host(std::uint16_t port, TeamProfile profile = {}, bool dedicated = false);
   void join(std::string_view address, std::uint16_t port, TeamProfile profile = {});
-  std::size_t admitGuest(std::uint64_t id, TeamProfile profile);
+  std::size_t admitGuest(std::uint64_t id, TeamProfile profile, bool loading = false);
+  void finishGuestLoading(std::size_t slot);
   void leaveGuest(std::uint64_t id);
   void guestInput(std::uint64_t id, const PlayerInput& input);
   const Player* hostPlayer(std::size_t slot) const { return match_ ? match_->player(slot) : nullptr; }
@@ -40,6 +41,7 @@ class TeamSession {
   std::uint16_t port() const { return network_ ? network_->port() : 0; }
   TeamSnapshot snapshot() const;
 
+  void setArenaQueries(TeamMatch::PathResolver path, TeamMatch::SpawnRating rating);
   void setCollisionResolver(TeamMatch::CollisionResolver resolver);
   void setStandResolver(TeamMatch::StandResolver resolver);
   void setVisibilityResolver(TeamMatch::VisibilityResolver resolver);
@@ -68,6 +70,8 @@ class TeamSession {
   bool transportConnected_ = false;
   TeamMatch::CollisionResolver collisionResolver_;
   TeamMatch::StandResolver standResolver_;
+  TeamMatch::PathResolver path_;
+  TeamMatch::SpawnRating rating_;
   TeamMatch::VisibilityResolver visibilityResolver_;
   TeamMatch::FireHandler fireHandler_;
   TeamMatch::GrenadeHandler grenadeHandler_;

@@ -11,7 +11,7 @@ namespace fireteam {
 namespace {
 
 constexpr std::array<std::uint8_t, 4> kMagic{'F', 'T', 'S', 'K'};
-constexpr std::uint8_t kVersion = 8;
+constexpr std::uint8_t kVersion = 9;
 constexpr std::uint8_t kClientInputType = 1;
 constexpr std::uint8_t kGameSnapshotType = 2;
 constexpr std::uint8_t kTeamSnapshotType = 3;
@@ -162,6 +162,7 @@ void validateTeamSnapshot(const TeamSnapshot& snapshot) {
     throw std::invalid_argument("Invalid team phase");
   }
   for (std::size_t i = 0; i < TeamLobby::kSlotCount; ++i) {
+    if (snapshot.lastAttacker[i] > TeamLobby::kSlotCount) throw std::invalid_argument("Invalid last attacker");
     const auto controller = snapshot.controllers[i];
     if (controller != SlotController::Empty && controller != SlotController::Human &&
         controller != SlotController::Bot) {
@@ -373,6 +374,7 @@ NetworkProtocol::encodeTeamSnapshot(const TeamSnapshot& snapshot) {
   for (std::size_t i = 0; i < TeamLobby::kSlotCount; ++i) {
     std::copy(snapshot.tags[i].begin(), snapshot.tags[i].end(),
               packet.begin() + 12 + 5 * TeamLobby::kSlotCount + i * TeamProfile::kTagLength);
+    packet[kTeamSlices - TeamLobby::kSlotCount + i] = snapshot.lastAttacker[i];
     packet[12 + i] = static_cast<std::uint8_t>(snapshot.controllers[i]);
     writeFloat(packet, 12 + TeamLobby::kSlotCount + i * 4, snapshot.respawnRemaining[i]);
   }
@@ -398,6 +400,7 @@ TeamSnapshot NetworkProtocol::decodeTeamSnapshot(std::span<const std::uint8_t> p
   snapshot.localSlot = packet[8];
   snapshot.scores = {packet[9], packet[10]};
   for (std::size_t i = 0; i < TeamLobby::kSlotCount; ++i) {
+    snapshot.lastAttacker[i] = packet[kTeamSlices - TeamLobby::kSlotCount + i];
     snapshot.tags[i] = readTag(packet.subspan(12 + 5 * TeamLobby::kSlotCount + i * TeamProfile::kTagLength, TeamProfile::kTagLength));
     snapshot.controllers[i] = static_cast<SlotController>(packet[12 + i]);
     snapshot.respawnRemaining[i] = readFloat(packet, 12 + TeamLobby::kSlotCount + i * 4);

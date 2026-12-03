@@ -46,6 +46,7 @@ struct TeamSnapshot {
   std::uint8_t localSlot = 0;
   std::array<std::uint8_t, 2> scores{};
   std::array<SlotController, TeamLobby::kSlotCount> controllers{};
+  std::array<std::uint8_t, TeamLobby::kSlotCount> lastAttacker{};
   std::array<std::string, TeamLobby::kSlotCount> tags{};
   std::array<float, TeamLobby::kSlotCount> respawnRemaining{};
   std::array<PlayerSnapshot, TeamLobby::kSlotCount> players{};
@@ -54,11 +55,11 @@ struct TeamSnapshot {
 
 class NetworkProtocol {
  public:
-  // Version 8 uses little-endian integers and IEEE-754 32-bit floats.
+  // Version 9 uses little-endian integers and IEEE-754 32-bit floats.
   static constexpr std::size_t kClientInputPacketSize = 28;
   static constexpr std::size_t kGameSnapshotPacketSize = 172;
   static constexpr std::size_t kJoinPacketSize = 9 + TeamProfile::kTagLength;
-  static constexpr std::size_t kTeamSlices = 12 + TeamLobby::kSlotCount * (5 + TeamProfile::kTagLength);
+  static constexpr std::size_t kTeamSlices = 12 + TeamLobby::kSlotCount * (6 + TeamProfile::kTagLength);
   static constexpr std::size_t kTeamSnapshotPacketSize =
       kTeamSlices + TeamLobby::kTeamSize * kGameSnapshotPacketSize;
   static std::array<std::uint8_t, kJoinPacketSize> encodeJoin(const TeamProfile& profile);

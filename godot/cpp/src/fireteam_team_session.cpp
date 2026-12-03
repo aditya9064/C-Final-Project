@@ -35,9 +35,11 @@ std::uint16_t portFor(int port, bool allowZero) {
 
 void FireteamTeamSession::_bind_methods() {
   using namespace godot;
+  ClassDB::bind_method(D_METHOD("configure_arena", "path", "rating"), &FireteamTeamSession::configure_arena);
   ClassDB::bind_method(D_METHOD("host_game", "port", "team", "tag", "dedicated"), &FireteamTeamSession::host_game, DEFVAL(1), DEFVAL(String()), DEFVAL(false));
   ClassDB::bind_method(D_METHOD("join_game", "address", "port", "team", "tag"), &FireteamTeamSession::join_game, DEFVAL(1), DEFVAL(String()));
-  ClassDB::bind_method(D_METHOD("admit_guest", "peer", "team", "tag"), &FireteamTeamSession::admit_guest);
+  ClassDB::bind_method(D_METHOD("admit_guest", "peer", "team", "tag", "loading"), &FireteamTeamSession::admit_guest, DEFVAL(false));
+  ClassDB::bind_method(D_METHOD("finish_guest_loading", "seat"), &FireteamTeamSession::finish_guest_loading);
   ClassDB::bind_method(D_METHOD("leave_guest", "peer"), &FireteamTeamSession::leave_guest);
   ClassDB::bind_method(D_METHOD("guest_input", "peer", "x", "z", "yaw", "pitch", "fire", "reload", "grenade", "crouch", "jump", "sprint"), &FireteamTeamSession::guest_input);
   ClassDB::bind_method(D_METHOD("start_match"), &FireteamTeamSession::start_match);
@@ -105,6 +107,16 @@ void FireteamTeamSession::_ready() {
   set_physics_process(true);
 }
 
+void FireteamTeamSession::configure_arena(godot::Callable path, godot::Callable rating) {
+  session_.setArenaQueries(
+    [path](std::size_t slot, Vector3 from, Vector3 to) {
+      return path.is_valid() ? fromGodot(path.call(int(slot), toGodot(from), toGodot(to))) : to;
+    },
+    [rating](std::size_t slot, Vector3 point) {
+      return rating.is_valid() ? float(rating.call(int(slot), toGodot(point))) : 0.0f;
+    });
+}
+
 void FireteamTeamSession::report_error(const std::exception& error) {
   godot::UtilityFunctions::push_error(godot::String(error.what()));
   emit_signal("session_error", godot::String(error.what()));
@@ -117,9 +129,12 @@ static TeamProfile profileFor(int team, const godot::String& tag) {
   return profile;
 }
 
-int FireteamTeamSession::admit_guest(int id, int team, godot::String tag) {
-  try { return static_cast<int>(session_.admitGuest(id, profileFor(team, tag)) + 1); }
+int FireteamTeamSession::admit_guest(int id, int team, godot::String tag, bool loading) {
+  try { return static_cast<int>(session_.admitGuest(id, profileFor(team, tag), loading) + 1); }
   catch (const std::exception&) { return 0; }
+}
+void FireteamTeamSession::finish_guest_loading(int seat) {
+  if (seat >= 1 && seat <= int(TeamLobby::kSlotCount)) session_.finishGuestLoading(seat - 1);
 }
 void FireteamTeamSession::leave_guest(int id) { session_.leaveGuest(id); }
 bool FireteamTeamSession::guest_input(int id, double x, double z, double yaw, double pitch,
@@ -247,6 +262,10 @@ godot::Dictionary FireteamTeamSession::get_state() const {
     entry["max_shield"] = player.maxShield;
     entry["crouching"] = player.crouching;
     entry["damage_dealt"] = static_cast<std::int64_t>(player.damageDealt);
+    entry["last_attacker"] = int(snapshot.lastAttacker[i]);
+    const auto* actor = session_.hostPlayer(i);
+    entry["vertical_speed"] = actor ? actor->verticalSpeed() : 0.0f;
+    entry["grounded"] = actor && actor->grounded();
     entry["tag"] = godot::String(snapshot.tags[i].c_str());
     entry["controller"] = static_cast<int>(snapshot.controllers[i]);
     entry["respawn_remaining"] = snapshot.respawnRemaining[i];

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Strike Yard · Fireteam</title>
+    <link rel="icon" href="/index.icon.png" />
+    <link rel="stylesheet" href="/lobby.css" />
+  </head>
+  <body>
+    <main id="lobby">
+      <header><b>FIRETEAM</b><span>SKIRMISH</span></header>
+      <section class="card" aria-labelledby="map-name">
+        <p class="mode">TEAM DEATHMATCH <i></i> 10 VS 10</p>
+        <h1 id="map-name">Strike Yard</h1>
+        <p class="location">Northline Engine Works</p>
+        <form id="entry">
+          <fieldset>
+            <legend>Choose team</legend>
+            <div id="teams">
+              <label
+                ><input type="radio" name="team" value="0" checked /><span
+                  >Auto</span
+                ></label
+              >
+              <label
+                ><input type="radio" name="team" value="1" /><span
+                  >Teal</span
+                ></label
+              >
+              <label
+                ><input type="radio" name="team" value="2" /><span
+                  >Orange</span
+                ></label
+              >
+            </div>
+          </fieldset>
+          <label class="field"
+            >Player tag
+            <input
+              id="tag"
+              maxlength="10"
+              placeholder="Your tag (optional)"
+              autocomplete="off"
+              spellcheck="false"
+          /></label>
+          <button type="submit" value="create" class="primary">
+            Create lobby
+          </button>
+          <div class="join">
+            <input
+              id="code"
+              aria-label="Lobby code"
+              placeholder="Lobby code"
+              maxlength="6"
+              autocomplete="off"
+              spellcheck="false"
+            /><button type="submit" value="join">Join lobby</button>
+          </div>
+        </form>
+        <section id="room" hidden aria-label="Lobby roster">
+          <div class="room-code">
+            <div>
+              <small>Lobby code</small><strong id="inviteCode"></strong>
+            </div>
+            <button id="copy">Copy invite</button>
+          </div>
+          <div class="sides">
+            <section>
+              <h2 id="tealCount">Teal</h2>
+              <ul id="teal"></ul>
+            </section>
+            <section>
+              <h2 id="orangeCount">Orange</h2>
+              <ul id="orange"></ul>
+            </section>
+          </div>
+          <p id="readiness" role="status"></p>
+          <button id="start" class="primary" hidden>Start match</button
+          ><button id="leave">Leave lobby</button>
+        </section>
+        <p id="notice" role="status" aria-live="polite"></p>
+      </section>
+      <footer>
+        <span>FIRST TO 75</span><span>DESKTOP · MOUSE &amp; KEYBOARD</span>
+      </footer>
+    </main>
+    <script type="module" src="/lobby.js"></script>
+  </body>
+</html>

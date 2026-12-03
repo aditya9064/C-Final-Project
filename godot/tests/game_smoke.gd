@@ -173,6 +173,8 @@ func _run() -> void:
 		_check(visuals.soldier_animations[1].current_animation == "jog",
 			"Locomotion must persist briefly between snapshots")
 		visuals.update_view(movement_state, 0.11)
+		for render_frame in 15:
+			visuals._render_soldiers(1.0 / 60.0)
 		_check(visuals.soldier_animations[1].current_animation == "idle",
 			"Stopping must return the soldier to idle")
 		movement_state.players[1].position.x += 1.0
@@ -374,13 +376,14 @@ func _run() -> void:
 	var rig: Skeleton3D = visuals.soldiers[1].find_children("*", "Skeleton3D", true, false)[0]
 	var ankle := rig.find_bone("foot_l")
 	for action in ["fire", "reload"]:
-		remote_state.players[1].position.x += 0.05
+		remote_state.players[1].position.x += 0.15
 		remote_state.players[1].yaw = 0.0
 		if action == "fire":
 			remote_state.players[1].shots_fired += 1
 		else:
 			remote_state.players[1].reloading = true
 		visuals.update_view(remote_state, 1.0 / 60.0)
+		visuals._render_soldiers(1.0 / 60.0)
 		_check(leg_player.current_animation == "jog" and visuals.upper_animations[1].current_animation == action,
 			"A moving " + action + " must keep the legs jogging")
 		_check(absf(visuals.stride_directions[1].target_angle + PI / 2) < 0.02,

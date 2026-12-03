@@ -59,6 +59,23 @@ func _run() -> void:
 	_check(await _walk_to(session, Vector2(3.2, 10.3)), "Could not walk off the east ramp")
 	var ground: Vector3 = session.get_state().players[0].position
 	_check(absf(ground.y) < 0.12, "The east ramp must return to street level")
+	var navigator := preload("res://scripts/yard_navigation.gd").new(session)
+	navigator.build()
+	var probe := Vector3(-22, 0, -6)
+	var destination := Vector3(-22, 0, -18)
+	var wall := PhysicsRayQueryParameters3D.create(probe + Vector3.UP, destination + Vector3.UP, 1)
+	_check(not space.intersect_ray(wall).is_empty(), "Doorway test must start behind a solid wall")
+	for tick in 400:
+		var step := navigator.next_step(1, probe, destination) - probe
+		step.y = 0
+		if step.length() < 0.02 or probe.distance_to(destination) < 0.35:
+			break
+		sweep.transform.origin = probe + Vector3.UP * 0.96
+		sweep.motion = step.limit_length(0.12)
+		if space.cast_motion(sweep)[0] < 0.999:
+			break
+		probe += sweep.motion
+	_check(probe.distance_to(destination) < 0.35, "Bot capsule must navigate through an engine hall doorway")
 	session.stop_game()
 	if not failed:
 		print("FIRETEAM_TERMINAL_ROUTES PASS")

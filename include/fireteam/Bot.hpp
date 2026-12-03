@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstddef>
+#include <functional>
 
 #include "fireteam/Player.hpp"
 
@@ -14,7 +15,7 @@ class Bot {
   Bot() = default;
   explicit Bot(std::array<Vector3, 4> waypoints, float grenadeDelay = 7.0f);
   PlayerInput think(Vector3 position, Vector3 target, bool targetVisible,
-                    float deltaSeconds);
+                    float deltaSeconds, const std::function<Vector3(Vector3, Vector3)>& nextStep = {});
 
  private:
   std::array<Vector3, 4> waypoints_{{{18, 0, 0}, {12, 0, 0},

@@ -13,6 +13,7 @@ const GRENADE_RANGE := 15.0
 const GRENADE_UP_SPEED := 7.0
 
 var session
+var navigation
 var authoritative_session := false
 var grenades: Array[RigidBody3D] = []
 var grenade_times: Array[float] = []
@@ -31,6 +32,9 @@ func setup(host_session: Node3D) -> void:
 		grenade_times.append(0.0)
 		remote_grenades.append(null)
 		remote_grenade_owners.append(Vector2i.ZERO)
+	if session.has_method("configure_arena"):
+		navigation = preload("res://scripts/yard_navigation.gd").new(session)
+		session.configure_arena(navigation.next_step, navigation.spawn_rating)
 	session.shot_fired.connect(_on_shot_fired)
 	session.grenade_thrown.connect(_on_grenade_thrown)
 
@@ -39,6 +43,10 @@ func _physics_process(delta: float) -> void:
 		return
 	var state: Dictionary = session.get_state()
 	if state.get("team_mode", false) and authoritative_session and state.host and state.phase == 1:
+		if navigation != null:
+			navigation.actors = state.players
+			if not navigation.built:
+				navigation.build()
 		# Sample each bot's opponents every four ticks. The simulation keeps the last result.
 		var batch := Engine.get_physics_frames() % 4
 		for bot in range(batch, state.players.size(), 4):

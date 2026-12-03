@@ -14,7 +14,7 @@ Bot::Bot(std::array<Vector3, 4> waypoints, float grenadeDelay)
 }
 
 PlayerInput Bot::think(Vector3 position, Vector3 target, bool targetVisible,
-                       float deltaSeconds) {
+                       float deltaSeconds, const std::function<Vector3(Vector3, Vector3)>& nextStep) {
   if (!std::isfinite(deltaSeconds) || deltaSeconds < 0.0f) {
     throw std::invalid_argument("Bot update time must be finite and non-negative");
   }
@@ -79,9 +79,14 @@ PlayerInput Bot::think(Vector3 position, Vector3 target, bool targetVisible,
     waypoint_ = (waypoint_ + 1) % waypoints_.size();
     direction = waypoints_[waypoint_] - position;
   }
+  if (nextStep) {
+    direction = nextStep(position, waypoints_[waypoint_]) - position;
+    direction.y = 0.0f;
+    if (direction.length() < 0.05f) return input;
+  }
   input.yaw = std::atan2(direction.x, -direction.z);
-  input.moveX = recoveryTime_ > 0.0f ? 0.7f * static_cast<float>(strafeDirection_) : 0.0f;
-  input.moveZ = recoveryTime_ > 0.0f ? 0.3f : 1.0f;
+  input.moveX = !nextStep && recoveryTime_ > 0.0f ? 0.7f * static_cast<float>(strafeDirection_) : 0.0f;
+  input.moveZ = !nextStep && recoveryTime_ > 0.0f ? 0.3f : 1.0f;
   wasMoving_ = true;
   return input;
 }

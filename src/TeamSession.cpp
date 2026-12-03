@@ -16,6 +16,7 @@ void TeamSession::host(std::uint16_t port, TeamProfile profile, bool dedicated) 
       NetworkManager::createServer(port, TeamLobby::kSlotCount - 1));
   auto match = std::make_unique<TeamMatch>(1, profile, dedicated);
   match->setCollisionResolver(collisionResolver_);
+  match->setArenaQueries(path_, rating_);
   match->setStandResolver(standResolver_);
   match->setFireHandler(fireHandler_);
   match->setGrenadeHandler(grenadeHandler_);
@@ -73,12 +74,17 @@ void TeamSession::restartMatch() {
 }
 
 // The browser gateway owns these IDs and never accepts a slot or peer ID from the wire.
-std::size_t TeamSession::admitGuest(std::uint64_t id, TeamProfile profile) {
+std::size_t TeamSession::admitGuest(std::uint64_t id, TeamProfile profile, bool loading) {
   requireHost();
   if (network_ || id < 2) throw std::logic_error("Dedicated guest admission required");
-  const auto seat = match_->join(id, profile);
+  const auto seat = match_->join(id, profile, loading);
   grenades_[seat] = {};
   return seat;
+}
+
+void TeamSession::finishGuestLoading(std::size_t slot) {
+  requireHost();
+  match_->finishLoading(slot);
 }
 
 void TeamSession::leaveGuest(std::uint64_t id) {
@@ -191,6 +197,7 @@ TeamSnapshot TeamSession::hostSnapshot(std::size_t localSlot) const {
                    static_cast<std::uint8_t>(match_->score(1))};
   result.grenades = grenades_;
   for (std::size_t i = 0; i < TeamLobby::kSlotCount; ++i) {
+    result.lastAttacker[i] = match_->lastAttacker(i);
     result.tags[i] = match_->lobby().slots()[i].tag;
     result.controllers[i] = match_->lobby().slots()[i].controller;
     result.respawnRemaining[i] = match_->respawnRemaining(i);
@@ -224,6 +231,11 @@ void TeamSession::publish() {
 void TeamSession::setCollisionResolver(TeamMatch::CollisionResolver resolver) {
   collisionResolver_ = std::move(resolver);
   if (match_) match_->setCollisionResolver(collisionResolver_);
+}
+void TeamSession::setArenaQueries(TeamMatch::PathResolver path, TeamMatch::SpawnRating rating) {
+  path_ = std::move(path);
+  rating_ = std::move(rating);
+  if (match_) match_->setArenaQueries(path_, rating_);
 }
 void TeamSession::setStandResolver(TeamMatch::StandResolver resolver) {
   standResolver_ = std::move(resolver);

@@ -1,0 +1,217 @@
+const get = (id) => document.getElementById(id);
+const entry = get("entry"),
+  room = get("room"),
+  code = get("code"),
+  tag = get("tag");
+let socket,
+  seat,
+  roster,
+  arena,
+  inRound = false;
+let pending = [],
+  pendingFrame = null,
+  engineReady = false;
+
+function send(message) {
+  if (socket?.readyState !== WebSocket.OPEN) return false;
+  socket.send(JSON.stringify(message));
+  return true;
+}
+
+function reset(message = "") {
+  const old = socket;
+  socket = null;
+  if (old) old.close();
+  arena?.remove();
+  arena = null;
+  seat = roster = pendingFrame = null;
+  pending = [];
+  engineReady = inRound = false;
+  document.body.classList.remove("playing");
+  entry.hidden = false;
+  room.hidden = true;
+  for (const button of entry.querySelectorAll("button"))
+    button.disabled = false;
+  get("notice").textContent = message;
+}
+
+function showArena() {
+  if (!inRound || !engineReady || document.body.classList.contains("playing"))
+    return;
+  document.body.classList.add("playing");
+  arena.contentWindow.focus();
+}
+
+function renderRoster() {
+  if (!roster || !seat) return;
+  const ready = new Set(roster.ready ?? []);
+  let humans = 0;
+  for (const [side, name] of ["teal", "orange"].entries()) {
+    const list = get(name);
+    list.replaceChildren();
+    for (let i = side * 10; i < side * 10 + 10; i++) {
+      const [controller, playerTag] = roster.slots[i];
+      if (controller !== 1) continue;
+      humans++;
+      const li = document.createElement("li");
+      li.textContent = playerTag || "PLAYER-" + String(i + 1).padStart(2, "0");
+      const role = document.createElement("em");
+      const labels = [];
+      if (i + 1 === roster.admin) labels.push("admin");
+      if (i + 1 === seat.id) labels.push("you");
+      labels.push(ready.has(i + 1) ? "ready" : "loading");
+      role.textContent = " · " + labels.join(" · ");
+      li.append(role);
+      li.classList.toggle("ready", ready.has(i + 1));
+      list.append(li);
+    }
+    get(name + "Count").textContent =
+      name.toUpperCase() + "   " + list.children.length + "/10";
+  }
+  get("readiness").textContent =
+    inRound && !engineReady
+      ? "Match in progress. Loading your arena…"
+      : ready.size +
+        " of " +
+        humans +
+        " players loaded. " +
+        (roster.admin === seat.id
+          ? "Start when your group is ready."
+          : "Waiting for the admin to start.");
+  get("start").hidden = roster.admin !== seat.id || inRound;
+}
+
+window.fireteamBridge = {
+  ready() {
+    engineReady = true;
+    send({ type: "ready" });
+    showArena();
+  },
+  drain() {
+    if (!pending.length && !pendingFrame) return "";
+    const messages = pending;
+    pending = [];
+    if (pendingFrame) messages.push(pendingFrame);
+    pendingFrame = null;
+    return JSON.stringify(messages);
+  },
+  send(raw) {
+    return send(JSON.parse(raw));
+  },
+  leave() {
+    setTimeout(() => reset(), 0);
+  },
+};
+
+function receive(msg) {
+  if (msg.type === "seat") {
+    seat = msg;
+    get("inviteCode").textContent = msg.code;
+    get("notice").textContent = "";
+    entry.hidden = true;
+    room.hidden = false;
+    arena = document.createElement("iframe");
+    arena.title = "Strike Yard arena";
+    arena.allow = "autoplay; fullscreen; clipboard-write";
+    arena.src = "/index.html";
+    arena.addEventListener("load", () => {
+      const status = arena?.contentDocument?.getElementById("status-notice");
+      if (!status) return;
+      const report = () => {
+        if (status.textContent.trim() && !engineReady)
+          get("notice").textContent = status.textContent.trim();
+      };
+      new MutationObserver(report).observe(status, {
+        childList: true,
+        subtree: true,
+      });
+      report();
+    });
+    document.body.prepend(arena);
+  }
+  if (msg.type === "roster") {
+    roster = msg;
+    renderRoster();
+  }
+  if (msg.type === "notice") get("notice").textContent = msg.message;
+  if (msg.type === "frame") {
+    pendingFrame = msg;
+    if (!inRound && msg.phase !== 0) {
+      inRound = true;
+      renderRoster();
+      showArena();
+    }
+  } else if (
+    msg.type === "seat" ||
+    msg.type === "roster" ||
+    msg.type === "notice"
+  ) {
+    if (msg.type === "roster")
+      pending = pending.filter((m) => m.type !== "roster");
+    pending.push(msg);
+  }
+}
+
+try {
+  tag.value = localStorage.getItem("strike-tag") || "";
+  const saved = localStorage.getItem("strike-team");
+  if (["0", "1", "2"].includes(saved)) entry.elements.team.value = saved;
+} catch {}
+code.value = (
+  new URLSearchParams(location.search).get("lobby") || ""
+).toUpperCase();
+entry.addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (socket) return;
+  const type = e.submitter?.value || "join";
+  const playerTag = tag.value.trim().toUpperCase();
+  const roomCode = code.value.trim().toUpperCase();
+  if (!/^[A-Z0-9_-]{0,10}$/.test(playerTag)) {
+    get("notice").textContent =
+      "Use letters, numbers, dashes or underscores for your tag.";
+    return;
+  }
+  if (type === "join" && !/^[A-HJ-NP-Z2-9]{6}$/.test(roomCode)) {
+    get("notice").textContent = "Enter the six-character lobby code.";
+    return;
+  }
+  const team = Number(entry.elements.team.value);
+  try {
+    localStorage.setItem("strike-tag", playerTag);
+    localStorage.setItem("strike-team", String(team));
+  } catch {}
+  for (const button of entry.querySelectorAll("button")) button.disabled = true;
+  get("notice").textContent = "Connecting…";
+  const ws = new WebSocket(
+    (location.protocol === "https:" ? "wss://" : "ws://") +
+      location.host +
+      "/game",
+  );
+  socket = ws;
+  ws.onopen = () => send({ type, team, tag: playerTag, code: roomCode });
+  ws.onmessage = (event) => {
+    if (socket === ws) receive(JSON.parse(event.data));
+  };
+  ws.onclose = (event) => {
+    if (socket === ws)
+      reset(event.reason || "Connection closed. Please rejoin the lobby.");
+  };
+});
+code.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    entry.requestSubmit(entry.querySelector('[value="join"]'));
+  }
+});
+get("start").onclick = () => send({ type: "start" });
+get("leave").onclick = () => reset();
+get("copy").onclick = async () => {
+  const link = new URL("/", seat.origin || location.origin);
+  link.searchParams.set("lobby", seat.code);
+  try {
+    await navigator.clipboard.writeText(link.href);
+    get("notice").textContent = "Invite copied.";
+  } catch {
+    get("notice").textContent = link.href;
+  }
+};

@@ -54,7 +54,7 @@ TEST_CASE("Team session admits friends before and after the host starts") {
     return second.connected() && second.snapshot().localSlot == 2 &&
            second.snapshot().controllers[2] == SlotController::Human;
   }));
-  CHECK(second.snapshot().players[2].shield == 70);
+  CHECK(second.snapshot().players[2].shield == 100);
   CHECK_THROWS_AS(second.applyDamage(2, 10, 10), std::logic_error);
   PlayerInput input;
   input.moveZ = 1.0f;
@@ -78,7 +78,7 @@ TEST_CASE("Team session admits friends before and after the host starts") {
     return host.snapshot().controllers[2] == SlotController::Bot &&
            first.snapshot().controllers[2] == SlotController::Bot;
   }));
-  CHECK(host.snapshot().players[2].shield == 70);
+  CHECK(host.snapshot().players[2].shield == 100);
   CHECK(first.connected());
 }
 

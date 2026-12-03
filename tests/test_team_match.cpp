@@ -118,15 +118,39 @@ TEST_CASE("Team damage ignores allies and respawns with full health and shield")
   CHECK(match.player(10)->shield() == 100);
 }
 
-TEST_CASE("Late joining replaces a bot without resetting the player") {
+TEST_CASE("Late joining deploys a fresh player at a safe team spawn") {
   TeamMatch match{10};
   match.start(10);
+  const Vector3 screened{-45, 0, -19};
+  match.setArenaQueries({}, [screened](std::size_t, Vector3 point) {
+    return point == screened ? 1000.0f : 0.0f;
+  });
   match.applyDamage(10, 1, 30);
+  CHECK(match.lastAttacker(1) == 11);
   CHECK(match.join(11) == 1);
-  CHECK(match.player(1)->shield() == 70);
+  CHECK(match.player(1)->position() == screened);
+  CHECK(match.player(1)->health() == 100);
+  CHECK(match.player(1)->weapon().ammo() == 30);
+  CHECK(match.lastAttacker(1) == 0);
+  CHECK(match.player(1)->shield() == 100);
   match.leave(11);
   CHECK(match.lobby().slots()[1].controller == SlotController::Bot);
-  CHECK(match.player(1)->shield() == 70);
+  CHECK(match.player(1)->shield() == 100);
+}
+
+TEST_CASE("A browser reserves a seat while its arena loads and deploys once") {
+  TeamMatch match{10};
+  const auto seat = match.join(11, {}, true);
+  match.start(10);
+  match.step(TeamMatch::kRespawnSeconds + 1.0f);
+  CHECK_FALSE(match.player(seat)->isAlive());
+  CHECK(match.score(1) == 0);
+  match.finishLoading(seat);
+  CHECK(match.player(seat)->isAlive());
+  CHECK(match.player(seat)->shield() == 100);
+  match.applyDamage(10, seat, 40);
+  match.finishLoading(seat);
+  CHECK(match.player(seat)->shield() == 60);
 }
 
 TEST_CASE("Team match ends on the winning elimination") {
@@ -167,19 +191,21 @@ TEST_CASE("Team controls follow assigned ownership and expire") {
   const auto botPosition = match.player(1)->position();
   CHECK(botPosition.z == doctest::Approx(-0.5f));
   CHECK(match.join(11) == 1);
+  const auto fresh = match.player(1)->position();
+  CHECK_FALSE(fresh == botPosition);
   match.step(0.1f);
-  CHECK(match.player(1)->position() == botPosition);
+  CHECK(match.player(1)->position() == fresh);
   CHECK_THROWS_AS(match.submitBotInput(1, move), std::invalid_argument);
   match.submitHumanInput(11, move);
   match.step(0.1f);
-  CHECK(match.player(1)->position().z == doctest::Approx(-1.0f));
+  CHECK(match.player(1)->position().z == doctest::Approx(fresh.z - 0.5f));
   match.leave(11);
   match.step(0.1f);
-  CHECK(match.player(1)->position().z == doctest::Approx(-1.0f));
+  CHECK(match.player(1)->position().z == doctest::Approx(fresh.z - 0.5f));
   CHECK_THROWS_AS(match.submitHumanInput(11, move), std::invalid_argument);
   match.submitBotInput(1, move);
   match.step(0.3f);
-  CHECK(match.player(1)->position().z == doctest::Approx(-1.0f));
+  CHECK(match.player(1)->position().z == doctest::Approx(fresh.z - 0.5f));
 }
 
 TEST_CASE("Team controls validate input and resolve movement and firing") {

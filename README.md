@@ -294,7 +294,7 @@ Open `http://127.0.0.1:8080` and select **Create lobby**. To share a temporary H
 cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080
 ```
 
-The Node server serves the exported files and proxies same-origin `/game` WebSocket connections to the simulation. `PORT` sets the HTTP port. To change the match port, pass `-- --web-port=28782` to the Godot host and set `FIRETEAM_MATCH_PORT=28782` for Node. For a host playing on localhost, pass `--public-url=https://your-game-host` after Godot’s `--` so copied invites use the public address. The simulation sends 20 snapshots per second. The initial download is about 177 MiB with gzip.
+The Node server serves the exported files and proxies same-origin `/game` WebSocket connections to the simulation. `PORT` sets the HTTP port. To change the match port, pass `-- --web-port=28782` to the Godot host and set `FIRETEAM_MATCH_PORT=28782` for Node. For a host playing on localhost, pass `--public-url=https://your-game-host` after Godot’s `--` so copied invites use the public address. Players can enter the browser lobby and copy an invite before the arena downloads. Each team shows who is loading and who is ready. The desktop arena download is about 177 MiB with gzip. During a round the browser responds locally to movement and firing. The host confirms hits, scores and positions, and sends 20 snapshots per second.
 
 ## Project structure
 

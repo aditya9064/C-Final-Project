@@ -7,7 +7,9 @@ import { createGzip } from "node:zlib";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../build-web");
+const web = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(process.env.FIRETEAM_WEB_ROOT ?? path.join(web, "../build-web"));
+const lobbyFiles = new Map([["/", "lobby.html"], ["/lobby.js","lobby.js"], ["/lobby.css","lobby.css"], ["/strike-yard.webp","strike-yard.webp"]]);
 const port = Number(process.env.PORT ?? 8080);
 const matchPort = Number(process.env.FIRETEAM_MATCH_PORT ?? 28770);
 const types = {
@@ -16,6 +18,8 @@ const types = {
   ".wasm": "application/wasm",
   ".pck": "application/octet-stream",
   ".png": "image/png",
+  ".webp": "image/webp",
+  ".css": "text/css; charset=utf-8",
   ".svg": "image/svg+xml",
 };
 
@@ -44,13 +48,14 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(400).end("Invalid URL");
     return;
   }
-  const file = path.resolve(root, `.${pathname === "/" ? "/index.html" : pathname}`);
-  if (!file.startsWith(`${root}${path.sep}`)) {
+  const lobbyFile = lobbyFiles.get(pathname);
+  const file = lobbyFile ? path.join(web, lobbyFile) : path.resolve(root, "." + pathname);
+  if (!lobbyFile && !file.startsWith(`${root}${path.sep}`)) {
     res.writeHead(403).end("Forbidden");
     return;
   }
   try {
-    if (!/^index(?:[.][a-z0-9-]+)+$/.test(path.relative(root, file)) || !(path.extname(file) in types)) {
+    if (!lobbyFile && (!/^index(?:[.][a-z0-9-]+)+$/.test(path.relative(root, file)) || !(path.extname(file) in types))) {
       res.writeHead(404).end("Not found");
       return;
     }

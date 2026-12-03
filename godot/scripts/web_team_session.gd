@@ -2,10 +2,14 @@ extends Node3D
 
 const Roster := preload("res://scripts/team_roster.gd")
 
+signal local_shot(player: Dictionary)
 signal session_error(message: String)
 signal shot_fired(player_id: int, yaw: float, pitch: float, damage: int, shot_range: float)
 signal grenade_thrown(player_id: int, yaw: float, pitch: float)
 
+var prediction := preload("res://scripts/first_person_prediction.gd").new()
+var bridge
+var sequence := 0
 var socket := WebSocketPeer.new()
 var hello := {}
 var invite_origin := ""
@@ -32,11 +36,26 @@ func _ready() -> void:
 		})
 		grenades.append({"active": false, "position": Vector3.ZERO})
 	state = {
-		"team_mode": true, "local_player_id": 0, "port": 0, "host": false,
+		"predict_local":true, "team_mode": true, "local_player_id": 0, "port": 0, "host": false,
 		"active": false, "connected": false, "solo": false, "phase": 0,
 		"room_code":"", "admin_seat":0, "roster_version":0,
 		"winner_id": 0, "scores": [0, 0], "players": players, "grenades": grenades,
 	}
+
+	if OS.has_feature("web") and JavaScriptBridge.eval("(()=>{try{return parent!==window && !!parent.fireteamBridge}catch{return false}})()", true):
+		var browser_window := JavaScriptBridge.get_interface("window")
+		bridge = browser_window.parent.fireteamBridge
+		active = true
+		state.active = true
+		_notify_ready.call_deferred()
+
+func _notify_ready() -> void:
+	if bridge != null:
+		bridge.ready()
+
+func _exit_tree() -> void:
+	prediction.detach()
+	prediction.collider.free()
 
 
 # Request pointer lock from the browser's trusted click. The same gesture can
@@ -105,6 +124,10 @@ func _connect_lobby(address: String, port: int, request: Dictionary) -> bool:
 
 func stop_game() -> void:
 	active = false
+	prediction.detach()
+	sequence = 0
+	if bridge != null:
+		bridge.leave()
 	socket.close()
 	socket = WebSocketPeer.new()
 	state.active = false
@@ -129,7 +152,17 @@ func stop_game() -> void:
 
 func set_input(x: float, z: float, yaw: float, pitch: float, fire: bool,
 		reload: bool, grenade: bool, crouch: bool, jump: bool, sprint: bool = false) -> bool:
-	return _send({"type": "input", "input": [x, z, yaw, pitch, fire, reload, grenade, crouch, jump, sprint]})
+	var input := [x, z, yaw, pitch, fire, reload, grenade, crouch, jump, sprint]
+	sequence += 1
+	if not _send({"type":"input", "seq":sequence, "input":input}):
+		return false
+	if prediction.body != null and seat > 0 and prediction.apply(sequence, input, state.players[seat-1]):
+		var pose: Dictionary = state.players[seat-1].duplicate()
+		pose.position = prediction.body.position
+		pose.yaw = yaw
+		pose.pitch = pitch
+		local_shot.emit(pose)
+	return true
 
 
 func get_state() -> Dictionary:
@@ -137,6 +170,8 @@ func get_state() -> Dictionary:
 
 
 func _send(message: Dictionary) -> bool:
+	if bridge != null:
+		return bool(bridge.send(JSON.stringify(message)))
 	if socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
 		session_error.emit("The connection to the match is not open.")
 		return false
@@ -150,28 +185,38 @@ func _send(message: Dictionary) -> bool:
 func _physics_process(_delta: float) -> void:
 	if not active:
 		return
-	socket.poll()
-	if socket.get_ready_state() == WebSocketPeer.STATE_CLOSED:
-		var reason := socket.get_close_reason()
-		stop_game()
-		session_error.emit("Disconnected from the match." if reason.is_empty() else reason)
-		return
-	if socket.get_ready_state() == WebSocketPeer.STATE_OPEN and not hello.is_empty():
-		_send(hello)
-		hello = {}
-	var newest = null
-	while socket.get_available_packet_count() > 0:
-		var packet := socket.get_packet()
-		if not socket.was_string_packet() or packet.size() > 65535:
-			_fail("Invalid match update")
+	var incoming: Array = []
+	if bridge != null:
+		var batch: String = bridge.drain()
+		if batch.is_empty():
 			return
-		var msg = JSON.parse_string(packet.get_string_from_utf8())
+		incoming = JSON.parse_string(batch)
+	else:
+		socket.poll()
+		if socket.get_ready_state() == WebSocketPeer.STATE_CLOSED:
+			var reason := socket.get_close_reason()
+			stop_game()
+			session_error.emit("Disconnected from the match." if reason.is_empty() else reason)
+			return
+		if socket.get_ready_state() == WebSocketPeer.STATE_OPEN and not hello.is_empty():
+			_send(hello)
+			hello = {}
+		while socket.get_available_packet_count() > 0:
+			var packet := socket.get_packet()
+			if not socket.was_string_packet() or packet.size() > 65535:
+				_fail("Invalid match update")
+				return
+			incoming.append(JSON.parse_string(packet.get_string_from_utf8()))
+	var newest = null
+	for msg in incoming:
 		if not msg is Dictionary:
 			_fail("Invalid match update")
 			return
 		match msg.get("type"):
 			"seat":
 				seat = int(msg.id)
+				if bridge == null:
+					_send({"type":"ready"})
 				state.room_code = str(msg.code)
 				invite_origin = str(msg.get("origin", ""))
 			"notice":
@@ -208,6 +253,9 @@ func _physics_process(_delta: float) -> void:
 			p.shots_fired = int(v[9])
 			p.damage_dealt = int(v[10])
 			p.respawn_remaining = v[11] * 0.1
+			p.last_attacker = int(v[12])
+			p.vertical_speed = v[13] * 0.001
+			p.grounded = bool(v[14])
 			state.grenades[i].active = false
 		for g in newest.grenades:
 			state.grenades[int(g[0])] = {"active":true, "position":Vector3(g[1],g[2],g[3])*0.01}
@@ -216,13 +264,17 @@ func _physics_process(_delta: float) -> void:
 		state.winner_id = int(newest.winner)
 		state.local_player_id = seat
 		state.connected = true
+		if prediction.body == null:
+			prediction.attach(get_node("TeamPlayer%d" % seat))
+		prediction.reconcile(state.players[seat-1], int(newest.ack[seat-1]))
 		_sync_bodies()
 
 func _sync_bodies() -> void:
 	for index in range(Roster.TOTAL):
 		var body := get_node("TeamPlayer%d" % (index + 1)) as Node3D
 		var player: Dictionary = state.players[index]
-		body.position = player.position
+		if body != prediction.body:
+			body.position = player.position
 		body.rotation.y = -player.yaw
 		body.visible = active and state.phase == 1 and player.id != 0 \
 			and player.health > 0 and index + 1 != state.local_player_id

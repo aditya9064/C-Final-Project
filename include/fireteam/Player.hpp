@@ -41,6 +41,8 @@ class Player : public Entity {
   float yaw() const { return yaw_; }
   float pitch() const { return pitch_; }
   float moveSpeed() const { return moveSpeed_; }
+  float verticalSpeed() const { return verticalVelocity_; }
+  bool grounded() const { return grounded_; }
   bool crouching() const { return crouching_; }
   int shield() const { return shield_; }
   int maxShield() const { return 100; }

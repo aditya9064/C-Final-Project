@@ -140,6 +140,26 @@ func _run() -> void:
 	var teammate_combat = load("res://scripts/combat.gd").new()
 	root.add_child(teammate_combat)
 	teammate_combat.setup(clients[1])
+	var delayed = clients[18]
+	var confirmed: Dictionary = delayed.state.players[18].duplicate()
+	var predicted_shots := []
+	delayed.local_shot.connect(func(pose): predicted_shots.append(pose))
+	# Withhold acknowledgments for six simulation steps (100 ms).
+	delayed.set_physics_process(false)
+	for tick in 6:
+		delayed.set_input(0, 1, 0, 0, tick == 0, false, false, false, false)
+		await physics_frame
+	var predicted: Vector3 = delayed.prediction.body.position
+	_check(predicted.z < confirmed.position.z - 0.35 and predicted_shots.size() == 1,
+		"Local movement and firing must respond before a server acknowledgment")
+	_check(delayed.state.players[18].position == confirmed.position and delayed.state.players[18].damage_dealt == confirmed.damage_dealt,
+		"Prediction must leave confirmed positions and damage untouched")
+	delayed.set_input(0, 0, 0, 0, false, false, false, false, false)
+	delayed.set_physics_process(true)
+	for tick in 12:
+		await physics_frame
+	_check(delayed.prediction.history.is_empty() and delayed.prediction.body.position.distance_to(delayed.state.players[18].position) < 0.02,
+		"Predicted position must converge when all commands have been acknowledged")
 	var updates := 0
 	var last_state: Vector3 = clients[0].get_state().players[19].position
 	clients[19].set_input(0, 1, 0, 0, false, false, false, false, false)

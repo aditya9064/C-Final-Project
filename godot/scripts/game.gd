@@ -86,6 +86,11 @@ func _ready() -> void:
 		set_physics_process(false)
 		set_process_input(false)
 		return
+	if web_mode:
+		session.local_shot.connect(func(pose: Dictionary):
+			player_visuals.predicted_fire(pose.id - 1, pose)
+			recoil = minf(recoil + (0.015 if aiming else 0.027), 0.085)
+		)
 	# The arena's free-fly camera must not consume game input.
 	$Arena.set_process(false)
 	$Arena.set_process_input(false)
@@ -412,7 +417,7 @@ func _update_weapon_animation(state: Dictionary) -> void:
 		return
 	var player: Dictionary = state.players[id - 1]
 	if visual_player_id == id and visual_phase == 1 and state.phase == 1:
-		if player.shots_fired != visual_shots:
+		if not web_mode and player.shots_fired != visual_shots:
 			player_visuals.play_fire()
 			recoil = minf(recoil + (0.015 if aiming else 0.027), 0.085)
 		elif player.reloading and not visual_reloading:

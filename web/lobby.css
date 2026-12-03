@@ -1,0 +1,277 @@
+:root {
+  color-scheme: dark;
+  font:
+    15px Inter,
+    "Helvetica Neue",
+    Arial,
+    sans-serif;
+  color: #f1f2e9;
+  background: #162024;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+[hidden] {
+  display: none !important;
+}
+#lobby {
+  isolation: isolate;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: clamp(20px, 4vw, 56px);
+  background:
+    linear-gradient(90deg, #10191cef 0%, #162027ab 37%, #19212620 82%),
+    url("/strike-yard.webp") 58% center/cover;
+}
+header,
+footer {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  letter-spacing: 0.17em;
+  font-size: 0.72rem;
+}
+header b {
+  font-size: 1.15rem;
+  letter-spacing: 0.18em;
+}
+header span {
+  color: #d2bc77;
+  border-left: 1px solid #899797;
+  padding-left: 1em;
+}
+footer {
+  margin-top: auto;
+  padding-top: 2rem;
+  gap: 2rem;
+  color: #d0d7cc;
+  font-size: 0.64rem;
+}
+.card {
+  width: min(100%, 390px);
+  margin: auto 0;
+  padding: 2rem 0;
+}
+.mode,
+small,
+legend,
+.field {
+  font-size: 0.72rem;
+  letter-spacing: 0.1em;
+}
+.mode {
+  color: #f5ce6b;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.mode i {
+  width: 28px;
+  height: 1px;
+  background: currentColor;
+}
+h1 {
+  font-size: clamp(3.4rem, 7vw, 5.2rem);
+  line-height: 0.98;
+  letter-spacing: -0.06em;
+  margin: 0.2em 0 0.05em;
+}
+.location {
+  color: #c5cec7;
+  margin: 0.6rem 0 1.8rem;
+}
+fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+legend,
+.field,
+small {
+  text-transform: uppercase;
+  color: #ced8d2;
+}
+legend {
+  margin-bottom: 0.45rem;
+}
+#teams,
+.join,
+.room-code,
+.sides {
+  display: flex;
+  gap: 8px;
+}
+#teams label {
+  flex: 1;
+  position: relative;
+}
+#teams input {
+  position: absolute;
+  opacity: 0;
+}
+#teams span,
+button,
+input:not([type="radio"]) {
+  font: inherit;
+  border: 1px solid #617375;
+  border-radius: 3px;
+  color: inherit;
+  background: #182428ed;
+  padding: 0.75rem 0.9rem;
+}
+#teams span {
+  display: block;
+  text-align: center;
+  cursor: pointer;
+}
+#teams input:checked + span {
+  border-color: #f0ce75;
+  color: #ffe293;
+  background: #423c28;
+}
+#teams input[value="1"]:checked + span {
+  color: #8be2dc;
+  border-color: #67c4bd;
+  background: #203739;
+}
+#teams input[value="2"]:checked + span {
+  color: #ffc78f;
+  border-color: #edab6f;
+  background: #44352b;
+}
+:focus-visible,
+#teams input:focus-visible + span {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+.field {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin: 0.75rem 0;
+  font-weight: 600;
+}
+.field input {
+  flex: 1;
+  min-width: 0;
+  letter-spacing: 0.02em;
+}
+.join {
+  margin-top: 0.6rem;
+}
+.join input {
+  width: 55%;
+  text-transform: uppercase;
+}
+.join button {
+  flex: 1;
+}
+button {
+  cursor: pointer;
+  font-weight: 600;
+}
+button:hover {
+  filter: brightness(1.2);
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+.primary {
+  width: 100%;
+  background: #f4ce67;
+  color: #211e14;
+  border-color: #f4ce67;
+  font-weight: 750;
+}
+.room-code {
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid #72848280;
+  padding-bottom: 1rem;
+}
+.room-code strong {
+  display: block;
+  color: #ffe093;
+  font:
+    700 1.6rem ui-monospace,
+    monospace;
+  letter-spacing: 0.12em;
+  margin-top: 0.25rem;
+}
+.sides > section {
+  min-width: 0;
+  flex: 1;
+}
+.sides h2 {
+  font-size: 0.85rem;
+  letter-spacing: 0.08em;
+  color: #8cddd8;
+}
+.sides section + section h2 {
+  color: #ffc28c;
+}
+ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+li {
+  font-size: 0.81rem;
+  padding: 0.22em 0;
+}
+li em {
+  font-size: 0.67rem;
+  color: #cfdbd0;
+  font-style: normal;
+}
+.sides {
+  margin: 0.5rem 0;
+}
+.sides li::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #e6b75a;
+  margin-right: 6px;
+}
+.sides li.ready::before {
+  background: #94dbbd;
+}
+#readiness,
+#notice {
+  font-size: 0.85rem;
+  line-height: 1.4;
+  color: #e4daba;
+}
+#notice:empty {
+  display: none;
+}
+#leave {
+  margin-top: 0.5rem;
+  background: #1a2428aa;
+}
+iframe {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+body.playing iframe {
+  z-index: 1;
+  pointer-events: auto;
+}
+body.playing main {
+  display: none;
+}

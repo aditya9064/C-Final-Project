@@ -21,6 +21,10 @@ var crosshair: Control
 var ammo_label: Label
 var damage_indicator: Label
 var hit_indicator: Label
+var shield_sound := AudioStreamPlayer.new()
+var damage_bearing := 0.0
+var has_bearing := false
+var feed_lines := PackedStringArray()
 var hit_sound := AudioStreamPlayer.new()
 var map := SquadMap.new()
 var feed: Label
@@ -30,6 +34,7 @@ var hit_cross: Control
 var health_tint: ColorRect
 var identity_label: Label
 var capture_hint: Label
+var browser_document: JavaScriptObject
 var roster_panel := PanelContainer.new()
 var roster_rows: Array[Label] = []
 var score_mode: Label
@@ -44,6 +49,11 @@ var _team_id := 0
 
 
 func _ready() -> void:
+	if OS.has_feature("web"):
+		browser_document = JavaScriptBridge.get_interface("document")
+	add_child(shield_sound)
+	shield_sound.stream = preload("res://assets/audio/shield_break.wav")
+	shield_sound.volume_db = -11
 	hit_sound.stream = preload("res://assets/audio/hit.wav")
 	hit_sound.volume_db = -12
 	add_child(hit_sound)
@@ -243,6 +253,7 @@ func update_state(state: Dictionary, controls_active: bool) -> void:
 	visible = state.active and (controls_active or (state.get("team_mode", false) and state.phase == 2)) and player_id >= 1 and player_id <= state.players.size()
 	if not visible:
 		last_life.clear()
+		feed_lines.clear()
 		feed_time = 0.0
 		previous_player_id = 0
 		damage_time = 0.0
@@ -264,11 +275,28 @@ func update_state(state: Dictionary, controls_active: bool) -> void:
 		hit_indicator.visible = false
 	previous_damage_dealt = player.damage_dealt
 	if previous_player_id == player_id and (previous_health > player.health or previous_shield > player.shield):
+		var attacker: int = player.get("last_attacker", 0)
+		has_bearing = attacker > 0 and attacker <= state.players.size()
+		if has_bearing:
+			var incoming: Vector3 = state.players[attacker - 1].position - player.position
+			damage_bearing = atan2(incoming.x, -incoming.z)
+		if previous_shield > 0 and player.shield == 0:
+			shield_sound.play()
 		damage_time = 1.0
 		damage_indicator.visible = true
 	elif previous_player_id != player_id or player.health > previous_health or player.shield > previous_shield:
 		damage_time = 0.0
 		damage_indicator.visible = false
+	if has_bearing and damage_time > 0:
+		var angle := wrapf(damage_bearing - float(player.yaw), -PI, PI)
+		var side := roundi(angle / (PI * 0.5))
+		damage_indicator.text = ["FRONT", "RIGHT", "BEHIND", "LEFT"][posmod(side, 4)]
+		damage_indicator.offset_left = -35 + 80 * sin(angle)
+		damage_indicator.offset_top = -10 - 68 * cos(angle)
+	else:
+		damage_indicator.text = "TAKING FIRE"
+		damage_indicator.offset_left = -40
+		damage_indicator.offset_top = 52
 	previous_player_id = player_id
 	previous_health = player.health
 	previous_shield = player.shield
@@ -292,7 +320,7 @@ func update_state(state: Dictionary, controls_active: bool) -> void:
 	map.show_squad(state)
 	score_mode.text = "TEAM DEATHMATCH   /   FIRST TO 75" if state.get("team_mode",false) else "COURTYARD   /   DUEL"
 	phase_label.text = PHASE_NAMES[state.phase]
-	capture_hint.visible = OS.has_feature("web") and controls_active and state.phase == 1 and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED
+	capture_hint.visible = browser_document != null and controls_active and state.phase == 1 and browser_document.pointerLockElement == null
 	identity_label.visible = state.get("team_mode", false)
 	roster_panel.visible = identity_label.visible and Input.is_physical_key_pressed(KEY_TAB)
 	if state.get("team_mode", false):
@@ -308,9 +336,16 @@ func update_state(state: Dictionary, controls_active: bool) -> void:
 		var life := []
 		for i in state.players.size():
 			life.append(state.players[i].health > 0)
-			if last_life.size() == state.players.size() and last_life[i] and not life[i]:
-				var squad := "Teal" if i < Roster.SIDE else "Orange"
-				feed.text = "%s  /  %s   eliminated" % [squad, Roster.display(state.players[i], i)]
+			var attacker: int = state.players[i].get("last_attacker", 0)
+			if last_life.size() == state.players.size() and last_life[i] and not life[i] and attacker in range(1, state.players.size() + 1):
+				var victim := Roster.display(state.players[i], i)
+				var line := "%s  eliminated  %s" % [Roster.display(state.players[attacker - 1], attacker - 1), victim]
+				if feed_time <= 0:
+					feed_lines.clear()
+				feed_lines.append(line)
+				if feed_lines.size() > 3:
+					feed_lines.remove_at(0)
+				feed.text = "\n".join(feed_lines)
 				feed_time = 2.4
 		last_life = life
 	result_label.text = ""

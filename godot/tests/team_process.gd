@@ -80,7 +80,7 @@ func _physics_process(_delta: float) -> bool:
 				push_error("Client jump was not replicated")
 				quit(1)
 				return false
-			if expected_id == 3 and state.players[2].shield != 70:
+			if expected_id == 3 and state.players[2].shield != 100:
 				push_error("Late-join shield was not preserved")
 				quit(1)
 				return false

@@ -31,7 +31,6 @@ var reload_audio := AudioStreamPlayer.new()
 var soldier_animations: Array[AnimationPlayer] = []
 var upper_animations: Array[AnimationPlayer] = []
 var stride_directions: Array[StrideDirection] = []
-var sample_age: Array[float] = []
 var leg_libraries := {}
 var upper_libraries := {}
 var motion_remaining: Array[float] = []
@@ -132,7 +131,6 @@ func setup(session: Node3D, camera: Camera3D) -> bool:
 		var stride := StrideDirection.new()
 		skeleton.add_child(stride)
 		stride_directions.append(stride)
-		sample_age.append(0.0)
 		player.play("idle")
 		upper.play("idle")
 
@@ -184,7 +182,6 @@ func _update_soldiers(state: Dictionary, delta: float) -> void:
 			visual_initialized[index] = false
 			combat_remaining[index] = 0.0
 			motion_remaining[index] = 0.0
-			sample_age[index] = 0.0
 			stride.reset()
 			if death_time[index] <= 0.0 and legs.current_animation != "idle":
 				legs.play("idle")
@@ -204,47 +201,15 @@ func _update_soldiers(state: Dictionary, delta: float) -> void:
 			soldiers[index].scale = visual_scale_targets[index]
 			visual_initialized[index] = true
 			motion_remaining[index] = 0.0
-			sample_age[index] = 0.0
 			stride.reset()
 			legs.play("idle")
-		else:
-			sample_age[index] += delta
-			var offset := target - visual_targets[index]
-			if soldiers[index].visible and absf(offset.y) < 0.04:
-				step_distance[index] += Vector2(offset.x,offset.z).length()
-				if step_distance[index] >= 1.55:
-					step_distance[index] = fmod(step_distance[index],1.55)
-					world_steps[index].play()
-			offset.y = 0.0
-			if offset.length_squared() >= 0.000001 and sample_age[index] > 0:
-				var speed := offset.length() / sample_age[index]
-				var angle := wrapf(atan2(-offset.x, -offset.z) - yaw, -PI, PI)
-				# Backpedal instead of twisting the hips through a half-turn.
-				var reverse := absf(angle) > deg_to_rad(105.0)
-				stride.target_angle = wrapf(angle + PI, -PI, PI) if reverse else angle
-				var clip := "walk" if speed < 2.0 else "jog"
-				# Grounded feet in these clips travel at about 0.95 and 5 m/s.
-				var rate := clampf(speed / (0.95 if clip == "walk" else 5.0), 0.25, 2.3)
-				legs.speed_scale = -rate if reverse else rate
-				if legs.current_animation != clip:
-					legs.play(clip, 0.10, 1.0, reverse)
-				motion_remaining[index] = MOTION_HOLD_SECONDS
-				sample_age[index] = 0.0
-			else:
-				motion_remaining[index] = maxf(0.0, motion_remaining[index] - delta)
-				sample_age[index] = minf(sample_age[index], MOTION_HOLD_SECONDS)
-		if motion_remaining[index] <= 0.0:
-			stride.target_angle = 0.0
-			sample_age[index] = 0.0
-			legs.speed_scale = 1.0
-			if legs.current_animation != "idle":
-				legs.play("idle", 0.10)
 		visual_targets[index] = target
 		visual_yaws[index] = yaw
 
 		combat_remaining[index] = maxf(0.0, combat_remaining[index] - delta)
 		if has_shot_count[index] and player.shots_fired > last_shots[index]:
-			_show_shot(index, player, player.id == state.local_player_id)
+			if player.id != state.local_player_id or not state.get("predict_local", false):
+				_show_shot(index, player, player.id == state.local_player_id)
 			upper.stop()
 			upper.play("fire", 0.045)
 			combat_remaining[index] = 1.5
@@ -274,10 +239,43 @@ func _render_soldiers(delta: float) -> void:
 		var position := soldier.global_position.lerp(target, weight)
 		if position.distance_to(target) > MAX_VISUAL_OFFSET:
 			position = target + (position - target).normalized() * MAX_VISUAL_OFFSET
+		var travel := position - soldier.global_position
+		if soldier.visible and delta > 0:
+			_update_stride(index, travel, delta)
 		soldier.global_position = position
 		soldier.global_rotation.y = lerp_angle(soldier.global_rotation.y, visual_yaws[index], weight)
 		var stance_weight := 1.0 - exp(-maxf(delta, 0.0) / STANCE_SMOOTHING_SECONDS)
 		soldier.scale = soldier.scale.lerp(visual_scale_targets[index], stance_weight)
+
+func _update_stride(index: int, travel: Vector3, delta: float) -> void:
+	var legs := soldier_animations[index]
+	var stride := stride_directions[index]
+	var distance := Vector2(travel.x, travel.z).length()
+	var speed := distance / delta
+	if speed < 0.16 or absf(travel.y) > distance + 0.025:
+		motion_remaining[index] = 0
+		legs.speed_scale = 1
+		stride.target_angle = 0
+		if legs.current_animation != "idle":
+			legs.play("idle", 0.08)
+		return
+	motion_remaining[index] = MOTION_HOLD_SECONDS
+	var angle := wrapf(atan2(-travel.x, -travel.z) - visual_yaws[index], -PI, PI)
+	var reverse := absf(angle) > deg_to_rad(105.0)
+	stride.target_angle = wrapf(angle + PI, -PI, PI) if reverse else angle
+	var clip := "walk" if speed < (2.5 if legs.current_animation == "walk" else 1.7) else "jog"
+	var rate := speed / (0.95 if clip == "walk" else 5.0)
+	legs.speed_scale = minf(rate, 3.0) * (-1.0 if reverse else 1.0)
+	if legs.current_animation != clip:
+		legs.play(clip, 0.10, 1.0, reverse)
+	step_distance[index] += distance
+	if step_distance[index] >= 1.55:
+		step_distance[index] = fmod(step_distance[index], 1.55)
+		world_steps[index].play()
+
+func predicted_fire(index: int, player: Dictionary) -> void:
+	play_fire()
+	_show_shot(index, player, true)
 
 func _show_shot(index: int, player: Dictionary, local: bool) -> void:
 	if local:

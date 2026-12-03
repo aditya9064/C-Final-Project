@@ -103,6 +103,20 @@ func _run() -> void:
 	_check(not game.session.get_node("TeamPlayer1").visible, "Local model must be hidden")
 	_check(game.session.get_node("TeamPlayer11").visible, "Opponent must be visible")
 	_check(game.hud.phase_label.text.contains("0 - 0"), "HUD must show team score")
+	var feedback: Dictionary = game.session.get_state().duplicate(true)
+	game.hud.update_state(feedback, true)
+	feedback.players[0].shield = 0
+	feedback.players[0].last_attacker = 11
+	feedback.players[0].yaw = 0
+	feedback.players[10].position = feedback.players[0].position + Vector3.RIGHT * 4
+	game.hud.update_state(feedback, true)
+	_check(game.hud.shield_sound.playing and game.hud.damage_indicator.text == "RIGHT", "Shield break and right-side damage must reach the local HUD")
+	feedback.players[0].health = 0
+	feedback.players[0].tag = "SCOUT"
+	feedback.players[10].tag = "VIPER"
+	feedback.players[10].controller = 1
+	game.hud.update_state(feedback, true)
+	_check(game.hud.feed.text.contains("VIPER  eliminated  SCOUT"), "Kill feed must name the credited attacker and victim")
 	var completed: Dictionary = game.session.get_state().duplicate(true)
 	completed.phase = 2
 	completed.scores[0] = 75
@@ -146,14 +160,14 @@ func _run() -> void:
 		greatest_distance = maxf(greatest_distance, game.session.get_state().players[11].position.distance_to(initial))
 	_check(greatest_distance > 0.1, "Opponent bot must move even while engaging")
 	_check(game.session.damage_player(11, 3, 30), "Could not damage allied bot")
-	var shield_before_join: int = game.session.get_state().players[2].shield
+	_check(game.session.get_state().players[2].shield < 100, "Fixture must damage the bot first")
 	_check(second.join_game("127.0.0.1", game.session.get_state().port), "Late teammate could not connect")
 	for frame in range(300):
 		if second.get_state().connected:
 			break
 		await physics_frame
 	_check(second.get_state().local_player_id == 3, "Late teammate must replace allied bot")
-	_check(second.get_state().players[2].shield == shield_before_join, "Late join must preserve shield")
+	_check(second.get_state().players[2].shield == 100, "Late join must restore shield")
 	_check(game.session.damage_player(1, 11, 200), "Could not eliminate opponent")
 	for frame in range(120):
 		if first.get_state().scores[0] == 1:
