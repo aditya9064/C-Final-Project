@@ -43,6 +43,7 @@ void TeamLobby::leave(std::uint64_t peerId) {
   for (auto& slot : slots_) {
     if (slot.peerId == peerId) {
       slot = {};
+      if (phase_ != MatchPhase::Lobby) slot.controller = SlotController::Bot;
       return;
     }
   }
@@ -52,12 +53,18 @@ void TeamLobby::leave(std::uint64_t peerId) {
 void TeamLobby::start(std::uint64_t peerId) {
   if (peerId != hostPeerId_) throw std::invalid_argument("Only the host can start the match");
   if (phase_ != MatchPhase::Lobby) throw std::logic_error("Match has already started");
+  for (auto& slot : slots_) {
+    if (slot.controller == SlotController::Empty) slot.controller = SlotController::Bot;
+  }
   phase_ = MatchPhase::InGame;
 }
 
 void TeamLobby::resetRound(std::uint64_t peerId) {
   if (peerId != hostPeerId_) throw std::invalid_argument("Only the host can reset the round");
   if (phase_ != MatchPhase::MatchOver) throw std::logic_error("Round is still in progress");
+  for (auto& slot : slots_) {
+    if (slot.controller == SlotController::Bot) slot = {};
+  }
   phase_ = MatchPhase::Lobby;
 }
 

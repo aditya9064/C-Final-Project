@@ -9,7 +9,7 @@ Fireteam: Skirmish is a C++20 and Godot first-person game for desktop browsers a
 **Strike Yard**, is a 10v10 team deathmatch at Northline Engine Works. Its 104 × 68 m
 rail terminal has a walk-through engine hall, a service road under the gantry,
 and a rail siding. Two ramps connect the raised loading dock to the street. Select **Deploy**
-in the native game for solo play, or **Join Match** in a browser to enter the shared round.
+in the native game for solo play, or **Create lobby** in a browser to invite friends to a private match.
 **Switch to Courtyard duel** opens the original two-player arena.
 
 > **Course:** CSC2210 Procedural and Object-Oriented C++ — Dr. Chibuzo Ukegbu
@@ -36,7 +36,7 @@ in the native game for solo play, or **Join Match** in a browser to enter the sh
 is a playable two-player match in one compact arena: first-person movement
 and mouse-look, one hitscan rifle, 3D hit detection, health, elimination,
 and a match result. The host owns authoritative match state; ENet carries
-the messages between instances. Strike Yard expands this into two teams of ten. Humans choose a team and a tag. Bots occupy vacant slots on both teams. Browsers share one server-owned match over WebSockets.
+the messages between instances. Strike Yard expands this into two teams of ten. Humans choose a team and a tag. The admin starts the match and bots fill open slots on both teams. Each browser lobby has its own roster, admin and simulated world.
 
 Full project rationale, scope, and design justification are in the
 [project proposal](docs/proposal.md) ([PDF](docs/proposal.pdf)).
@@ -269,7 +269,9 @@ The native **Deploy** button starts a round with 19 bots. **Play over LAN** open
 
 ### Browser multiplayer
 
-The first browser player starts a 10v10 match automatically. Up to 20 people can share the room. The server keeps playing when someone leaves, starts the next round after eight seconds and resets when the last player disconnects. Desktop browsers need WebGL 2, a mouse and a keyboard.
+Choose your team and tag, then select **Create lobby**. As its admin, you get a six-character room code and a **Copy invite** button. Friends can open the invite or enter the code and select **Join lobby**. Each waiting room lists the humans on both teams. Empty seats stay open until the admin presses **Start match**, when bots fill the remaining places for 10v10.
+
+Friends joining a running round take over a bot on their chosen team. The admin controls rematches. If the admin leaves, the longest-connected remaining player becomes admin. The room closes when its last human leaves. Desktop browsers need WebGL 2, a mouse and a keyboard.
 
 To host, build the native extension as above and install the Godot 4.7 web export templates and Node.js 18 or newer. Export from the repository root.
 
@@ -286,13 +288,13 @@ Run the game host and web server in separate terminals.
 node web/serve.mjs
 ```
 
-Open `http://127.0.0.1:8080` and select **Join Match**. To share a temporary HTTPS address, run the following in another terminal with Cloudflare Tunnel installed. Share its printed address and keep all three processes running.
+Open `http://127.0.0.1:8080` and select **Create lobby**. To share a temporary HTTPS address, run the following in another terminal with Cloudflare Tunnel installed. Share its printed address and keep all three processes running.
 
 ```bash
 cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080
 ```
 
-The Node server serves the exported files and proxies same-origin `/game` WebSocket connections to the simulation. `PORT` sets the HTTP port. To change the match port, pass `-- --web-port=28782` to the Godot host and set `FIRETEAM_MATCH_PORT=28782` for Node. The simulation sends 20 snapshots per second. The initial download is about 177 MiB with gzip.
+The Node server serves the exported files and proxies same-origin `/game` WebSocket connections to the simulation. `PORT` sets the HTTP port. To change the match port, pass `-- --web-port=28782` to the Godot host and set `FIRETEAM_MATCH_PORT=28782` for Node. For a host playing on localhost, pass `--public-url=https://your-game-host` after Godot’s `--` so copied invites use the public address. The simulation sends 20 snapshots per second. The initial download is about 177 MiB with gzip.
 
 ## Project structure
 

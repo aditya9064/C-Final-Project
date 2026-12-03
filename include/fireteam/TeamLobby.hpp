@@ -19,7 +19,7 @@ struct TeamProfile {
 };
 
 struct TeamSlot {
-  SlotController controller = SlotController::Bot;
+  SlotController controller = SlotController::Empty;
   std::uint64_t peerId = 0;
   std::string tag{};
 };

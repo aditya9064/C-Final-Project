@@ -4,7 +4,6 @@ const Roster := preload("res://scripts/team_roster.gd")
 
 @export var team_mode := false
 
-var dedicated := false
 var session
 var camera: Camera3D
 var player_visuals: Node3D
@@ -74,14 +73,6 @@ func _ready() -> void:
 	var combat = load("res://scripts/combat.gd").new()
 	add_child(combat)
 	combat.setup(session)
-	if dedicated:
-		set_process(false)
-		set_physics_process(false)
-		set_process_input(false)
-		$Arena.set_process(false)
-		$Arena.set_process_input(false)
-		$Arena.set_process_unhandled_input(false)
-		return
 	camera = Camera3D.new()
 	camera.near = 0.05
 	camera.fov = 75
@@ -141,6 +132,8 @@ func _build_menu() -> void:
 	join_button.pressed.connect(_start_join)
 	start_button.pressed.connect(func(): session.start_match())
 	rematch_button.pressed.connect(func(): session.restart_match())
+	if web_mode:
+		menu.copy_invite.pressed.connect(func(): DisplayServer.clipboard_set(session.invite_link()))
 	menu.resume.pressed.connect(_capture)
 	menu.leave.pressed.connect(func():
 		session.stop_game()
@@ -162,7 +155,13 @@ func _profile_ready() -> bool:
 func _start_host() -> void:
 	if not _profile_ready():
 		return
-	var hosted: bool = session.host_game(int(port.value), menu.selected_team, menu.tag.text) if team_mode else session.host_game(int(port.value))
+	var hosted: bool
+	if web_mode:
+		hosted = session.create_lobby(address.text, int(port.value), menu.selected_team, menu.tag.text)
+	elif team_mode:
+		hosted = session.host_game(int(port.value), menu.selected_team, menu.tag.text)
+	else:
+		hosted = session.host_game(int(port.value))
 	if hosted:
 		last_error = ""
 		yaw = PI / 2
@@ -190,15 +189,18 @@ func _start_solo() -> void:
 func _start_join() -> void:
 	if not _profile_ready():
 		return
-	var joined: bool = session.join_game(address.text, int(port.value), menu.selected_team, menu.tag.text) if team_mode else session.join_game(address.text, int(port.value))
+	var joined: bool
+	if web_mode:
+		joined = session.join_game(address.text, int(port.value), menu.selected_team, menu.tag.text, menu.room_code.text)
+	elif team_mode:
+		joined = session.join_game(address.text, int(port.value), menu.selected_team, menu.tag.text)
+	else:
+		joined = session.join_game(address.text, int(port.value))
 	if joined:
 		last_error = ""
 		yaw = PI / 2 if team_mode else -PI / 2
 		pitch = 0
-		if web_mode:
-			_capture()
-		else:
-			menu.show()
+		menu.show()
 
 func _capture() -> void:
 	controls_active = true
@@ -212,9 +214,6 @@ func _set_mouse_capture(capture: bool) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if capture else Input.MOUSE_MODE_VISIBLE
 
 func _on_error(message: String) -> void:
-	if dedicated:
-		push_warning(message)
-		return
 	last_error = message
 	controls_active = false
 	aiming = false
@@ -316,8 +315,7 @@ func _physics_process(delta: float) -> void:
 	if in_game and not was_in_game:
 		if team_mode:
 			yaw = PI / 2 if local_id <= Roster.SIDE else -PI / 2
-		if not web_mode:
-			_capture()
+		_capture()
 	elif was_in_game and state.phase == 2:
 		controls_active = false
 		aiming = false
@@ -330,10 +328,13 @@ func _physics_process(delta: float) -> void:
 	host_button.disabled = state.active
 	solo_button.disabled = state.active
 	join_button.disabled = state.active
-	rematch_button.disabled = not state.host or state.phase != 2
+	var admin: bool = (state.connected and state.local_player_id == state.admin_seat) if web_mode else state.host
+	if web_mode:
+		menu.update_room(state)
+	rematch_button.disabled = not admin or state.phase != 2
 	if team_mode:
-		start_button.disabled = not state.host or state.phase != 0
-	menu.set_match(state.active, state.phase, state.host)
+		start_button.disabled = not admin or state.phase != 0
+	menu.set_match(state.active, state.phase, admin)
 	status.visible = not last_error.is_empty() or (state.active and state.phase != 1)
 	if state.active and state.phase == 2:
 		status.text = ["Draw", "Teal wins", "Orange wins"][state.winner_id] if state.winner_id in [0,1,2] else "Match complete"
@@ -369,13 +370,16 @@ func _physics_process(delta: float) -> void:
 			for player in state.players:
 				if player.controller == 1:
 					humans += 1
-			status.text = "%d players  ·  %d bots" % [humans, Roster.TOTAL - humans]
+			status.text = ("%d of %d players joined. " % [humans, Roster.TOTAL]) + (
+				"Start when everyone is ready." if admin else "Waiting for the admin to start.")
+		camera_body = null
+		return
 	var move := Vector2.ZERO
 	if controls_active and state.phase == 1:
 		move.x = float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A))
 		move.y = float(Input.is_physical_key_pressed(KEY_W)) - float(Input.is_physical_key_pressed(KEY_S))
 		move = move.limit_length()
-	if state.host or state.connected:
+	if (state.host or state.connected) and state.phase == 1:
 		var crouch: bool = controls_active and state.phase == 1 and (
 			Input.is_key_pressed(KEY_CTRL) or Input.is_physical_key_pressed(KEY_CTRL)
 			or Input.is_physical_key_pressed(KEY_C))

@@ -14,6 +14,9 @@ TEST_CASE("A host may start early and empty slots become bots") {
   CHECK(lobby.slots()[0].peerId == 7);
   CHECK(lobby.join(8) == 1);
   CHECK_THROWS_AS(lobby.start(8), std::invalid_argument);
+  for (std::size_t i = 2; i < TeamLobby::kSlotCount; ++i) {
+    CHECK(lobby.slots()[i].controller == SlotController::Empty);
+  }
   lobby.start(7);
   CHECK(lobby.phase() == MatchPhase::InGame);
   CHECK(lobby.slots()[1].controller == SlotController::Human);
@@ -51,6 +54,6 @@ TEST_CASE("Invalid peers cannot occupy or remove lobby slots") {
   CHECK_THROWS_AS(lobby.leave(8), std::invalid_argument);
   CHECK(lobby.join(8) == 1);
   lobby.leave(8);
-  CHECK(lobby.slots()[1].controller == SlotController::Bot);
+  CHECK(lobby.slots()[1].controller == SlotController::Empty);
   CHECK_THROWS_AS(lobby.finish(), std::logic_error);
 }

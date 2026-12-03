@@ -8,6 +8,7 @@ signal grenade_thrown(player_id: int, yaw: float, pitch: float)
 
 var socket := WebSocketPeer.new()
 var hello := {}
+var invite_origin := ""
 var seat := 0
 var active := false
 var state: Dictionary
@@ -33,6 +34,7 @@ func _ready() -> void:
 	state = {
 		"team_mode": true, "local_player_id": 0, "port": 0, "host": false,
 		"active": false, "connected": false, "solo": false, "phase": 0,
+		"room_code":"", "admin_seat":0, "roster_version":0,
 		"winner_id": 0, "scores": [0, 0], "players": players, "grenades": grenades,
 	}
 
@@ -60,7 +62,31 @@ func set_mouse_capture(capture: bool) -> void:
 			if (document.pointerLockElement) document.exitPointerLock();
 		""", true)
 
-func join_game(address: String, port: int, team := 0, tag := "") -> bool:
+func create_lobby(address: String, port: int, team: int, tag: String) -> bool:
+	return _connect_lobby(address, port, {"type":"create", "team":team, "tag":tag})
+
+func join_game(address: String, port: int, team: int, tag: String, code: String) -> bool:
+	code = code.strip_edges().to_upper()
+	if not Roster.valid_code(code):
+		session_error.emit("Enter the six-character lobby code from your friend.")
+		return false
+	return _connect_lobby(address, port, {"type":"join", "team":team, "tag":tag, "code":code})
+
+func start_match() -> bool:
+	return _send({"type":"start"})
+
+func restart_match() -> bool:
+	return _send({"type":"rematch"})
+
+func invite_link() -> String:
+	var origin := invite_origin
+	if origin.is_empty() and OS.has_feature("web"):
+		origin = str(JavaScriptBridge.eval("location.origin"))
+	return origin + "/?lobby=" + state.room_code if origin else str(state.room_code)
+
+func _connect_lobby(address: String, port: int, request: Dictionary) -> bool:
+	if active:
+		return false
 	var url := "ws://%s:%d" % [address, port]
 	if OS.has_feature("web"):
 		url = JavaScriptBridge.eval("(location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/game'")
@@ -70,7 +96,7 @@ func join_game(address: String, port: int, team := 0, tag := "") -> bool:
 	if error != OK:
 		session_error.emit("Could not connect to the game: %s" % error_string(error))
 		return false
-	hello = {"type":"join", "team":team, "tag":tag}
+	hello = request
 	seat = 0
 	active = true
 	state.active = true
@@ -85,6 +111,19 @@ func stop_game() -> void:
 	state.connected = false
 	state.local_player_id = 0
 	state.phase = 0
+	state.room_code = ""
+	state.admin_seat = 0
+	state.scores = [0, 0]
+	state.winner_id = 0
+	for i in Roster.TOTAL:
+		state.players[i].id = 0
+		state.players[i].health = 0
+		state.players[i].controller = 0
+		state.players[i].tag = ""
+		state.grenades[i].active = false
+	seat = 0
+	hello.clear()
+	invite_origin = ""
 	_sync_bodies()
 
 
@@ -133,10 +172,18 @@ func _physics_process(_delta: float) -> void:
 		match msg.get("type"):
 			"seat":
 				seat = int(msg.id)
+				state.room_code = str(msg.code)
+				invite_origin = str(msg.get("origin", ""))
+			"notice":
+				session_error.emit(str(msg.message))
 			"roster":
 				if msg.slots.size() != Roster.TOTAL:
 					_fail("Invalid roster size")
 					return
+				state.admin_seat = int(msg.admin)
+				state.roster_version += 1
+				state.local_player_id = seat
+				state.connected = seat > 0
 				for i in Roster.TOTAL:
 					state.players[i].controller = int(msg.slots[i][0])
 					state.players[i].tag = str(msg.slots[i][1])

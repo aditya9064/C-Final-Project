@@ -4,6 +4,13 @@ const Roster := preload("res://scripts/team_roster.gd")
 
 const MatchStyle := preload("res://scripts/match_style.gd")
 
+var room_code := LineEdit.new()
+var invite_panel := VBoxContainer.new()
+var invite_code := LineEdit.new()
+var copy_invite := MatchStyle.button("Copy invite")
+var waiting_roster := HBoxContainer.new()
+var team_lists: Array[Label] = []
+var roster_version := -1
 var identity := VBoxContainer.new()
 var selected_team := 0
 var team_choices: Array[Button] = []
@@ -13,9 +20,9 @@ var port := SpinBox.new()
 var host_button := MatchStyle.button("Host a lobby")
 var join_button: Button
 var solo_button := MatchStyle.button("DEPLOY    →", true)
-var start_button := MatchStyle.button("START MATCH    →", true)
+var start_button := MatchStyle.button("Start match", true)
 var resume := MatchStyle.button("RESUME    →", true)
-var rematch_button := MatchStyle.button("PLAY AGAIN    →", true)
+var rematch_button := MatchStyle.button("Play again", true)
 var leave := MatchStyle.button("Leave match")
 var mode := MatchStyle.button("")
 var lan := MatchStyle.button("Play over LAN")
@@ -65,7 +72,7 @@ func setup(team_mode: bool, web_mode: bool) -> void:
 		selected_team = clampi(int(config.get_value("player", "team", 0)), 0, 2)
 		tag.text = str(config.get_value("player", "tag", ""))
 	_select_team(selected_team)
-	join_button = MatchStyle.button("JOIN MATCH" if web else "Join host", web)
+	join_button = MatchStyle.button("Join lobby" if web else "Join host")
 	for b in [solo_button, resume, start_button, rematch_button, lan]:
 		column.add_child(b)
 	column.add_child(network)
@@ -82,13 +89,38 @@ func setup(team_mode: bool, web_mode: bool) -> void:
 	address.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	fields.add_child(port)
 	fields.visible = not web
+	if web:
+		host_button.text = "Create lobby"
+		network.add_child(host_button)
+		room_code.placeholder_text = "Lobby code"
+		room_code.max_length = Roster.CODE_LENGTH
+		room_code.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		room_code.text_submitted.connect(func(_code): join_button.pressed.emit())
+		if OS.has_feature("web"):
+			room_code.text = str(JavaScriptBridge.eval("new URLSearchParams(location.search).get('lobby') || ''")).to_upper()
 	var row := HBoxContainer.new()
 	network.add_child(row)
-	for b in [host_button, join_button]:
-		row.add_child(b)
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	host_button.visible = not web
-	join_button.text = "JOIN MATCH" if web else "Join host"
+	row.add_child(room_code)
+	room_code.visible = web
+	if not web:
+		row.add_child(host_button)
+	row.add_child(join_button)
+	join_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	column.add_child(invite_panel)
+	invite_panel.add_child(MatchStyle.label("LOBBY CODE", 12, MatchStyle.ACCENT))
+	var invite_row := HBoxContainer.new()
+	invite_panel.add_child(invite_row)
+	invite_code.editable = false
+	invite_code.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	invite_row.add_child(invite_code)
+	invite_row.add_child(copy_invite)
+	invite_panel.add_child(waiting_roster)
+	for i in 2:
+		var list := MatchStyle.label("", 13, Color("#69d9d3") if i == 0 else Color("#ffad6a"))
+		list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		list.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+		waiting_roster.add_child(list)
+		team_lists.append(list)
 	network.visible = web
 	lan.pressed.connect(func(): network.visible = not network.visible)
 	mode.text = "Switch to Courtyard duel" if teams else "Switch to Strike Yard 10v10"
@@ -113,6 +145,9 @@ func setup(team_mode: bool, web_mode: bool) -> void:
 	set_match(false, 0, false)
 
 func set_match(active: bool, phase: int, host: bool) -> void:
+	invite_panel.visible = web and active and not invite_code.text.is_empty()
+	waiting_roster.visible = phase == 0
+	help.visible = not (web and active and phase == 0)
 	identity.visible = teams and not active
 	solo_button.visible = not active and not web
 	lan.visible = not active and not web
@@ -145,3 +180,21 @@ func _select_team(index: int) -> void:
 		var fill := color.darkened(0.68) if selected else Color("#283334")
 		team_choices[i].add_theme_stylebox_override("normal", MatchStyle.panel(fill, color if selected else Color.TRANSPARENT, 6))
 		team_choices[i].add_theme_color_override("font_color", color if selected else MatchStyle.MUTED)
+
+func update_room(state: Dictionary) -> void:
+	if not state.connected:
+		invite_code.text = ""
+		roster_version = -1
+		return
+	if roster_version == state.roster_version:
+		return
+	roster_version = state.roster_version
+	invite_code.text = state.room_code
+	for team in 2:
+		var names := PackedStringArray()
+		for i in range(team * Roster.SIDE, (team + 1) * Roster.SIDE):
+			if state.players[i].controller == 1:
+				var suffix := "  ·  ADMIN" if i + 1 == state.admin_seat else ""
+				names.append(Roster.display(state.players[i], i) + suffix)
+		names.insert(0, "%s   %d / %d" % [Roster.NAMES[team], names.size(), Roster.SIDE])
+		team_lists[team].text = "\n".join(names)
