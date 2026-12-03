@@ -28,13 +28,17 @@ TEST_CASE("Late arrivals replace an ally bot and disconnects restore it") {
   lobby.start(7);
   CHECK(lobby.join(8) == 1);
   CHECK(lobby.join(9) == 2);
+  for (std::size_t i = 3; i < TeamLobby::kTeamSize; ++i)
+    CHECK(lobby.join(100 + i) == i);
   CHECK_THROWS_AS(lobby.join(10), std::runtime_error);
+  CHECK(lobby.join(20, {0, "ORBIT"}) == TeamLobby::kTeamSize);
+  CHECK(lobby.slots()[TeamLobby::kTeamSize].tag == "ORBIT");
   CHECK_THROWS_AS(lobby.join(8), std::invalid_argument);
   lobby.leave(8);
   CHECK(lobby.slots()[1].controller == SlotController::Bot);
   CHECK(lobby.slots()[1].peerId == 0);
   CHECK(lobby.join(10) == 1);
-  CHECK(lobby.slots()[3].controller == SlotController::Bot);
+  CHECK(lobby.slots()[11].controller == SlotController::Bot);
   lobby.finish();
   CHECK_THROWS_AS(lobby.join(11), std::logic_error);
 }
@@ -47,6 +51,6 @@ TEST_CASE("Invalid peers cannot occupy or remove lobby slots") {
   CHECK_THROWS_AS(lobby.leave(8), std::invalid_argument);
   CHECK(lobby.join(8) == 1);
   lobby.leave(8);
-  CHECK(lobby.slots()[1].controller == SlotController::Empty);
+  CHECK(lobby.slots()[1].controller == SlotController::Bot);
   CHECK_THROWS_AS(lobby.finish(), std::logic_error);
 }

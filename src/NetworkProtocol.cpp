@@ -11,7 +11,7 @@ namespace fireteam {
 namespace {
 
 constexpr std::array<std::uint8_t, 4> kMagic{'F', 'T', 'S', 'K'};
-constexpr std::uint8_t kVersion = 7;
+constexpr std::uint8_t kVersion = 8;
 constexpr std::uint8_t kClientInputType = 1;
 constexpr std::uint8_t kGameSnapshotType = 2;
 constexpr std::uint8_t kTeamSnapshotType = 3;
@@ -143,16 +143,15 @@ void validateSnapshot(const GameSnapshot& snapshot) {
 }
 
 void validateTeamSnapshot(const TeamSnapshot& snapshot) {
-  if (snapshot.localSlot >= TeamLobby::kTeamSize ||
-      snapshot.controllers[snapshot.localSlot] != SlotController::Human ||
-      snapshot.controllers[0] != SlotController::Human) {
+  if (snapshot.localSlot >= TeamLobby::kSlotCount ||
+      snapshot.controllers[snapshot.localSlot] != SlotController::Human) {
     throw std::invalid_argument("Invalid team snapshot local slot");
   }
-  if (snapshot.scores[0] > 30 || snapshot.scores[1] > 30 ||
-      (snapshot.scores[0] == 30 && snapshot.scores[1] == 30)) {
+  if (snapshot.scores[0] > TeamMatch::kWinningScore || snapshot.scores[1] > TeamMatch::kWinningScore ||
+      (snapshot.scores[0] == TeamMatch::kWinningScore && snapshot.scores[1] == TeamMatch::kWinningScore)) {
     throw std::invalid_argument("Invalid team score");
   }
-  const bool finished = snapshot.scores[0] == 30 || snapshot.scores[1] == 30;
+  const bool finished = snapshot.scores[0] == TeamMatch::kWinningScore || snapshot.scores[1] == TeamMatch::kWinningScore;
   if ((snapshot.phase == MatchPhase::MatchOver) != finished ||
       (snapshot.phase == MatchPhase::Lobby &&
        (snapshot.scores[0] != 0 || snapshot.scores[1] != 0))) {
@@ -168,13 +167,9 @@ void validateTeamSnapshot(const TeamSnapshot& snapshot) {
         controller != SlotController::Bot) {
       throw std::invalid_argument("Invalid team controller");
     }
-    if ((i >= TeamLobby::kTeamSize && controller == SlotController::Human) ||
-        (snapshot.phase == MatchPhase::Lobby && controller == SlotController::Bot) ||
-        (snapshot.phase == MatchPhase::InGame && controller == SlotController::Empty) ||
-        (snapshot.phase != MatchPhase::Lobby && i >= TeamLobby::kTeamSize &&
-         controller != SlotController::Bot)) {
-      throw std::invalid_argument("Invalid team roster");
-    }
+    if (controller == SlotController::Empty && snapshot.phase != MatchPhase::Lobby)
+      throw std::invalid_argument("Active team slot is empty");
+    TeamProfile{0, snapshot.tags[i]}.validate();
     const auto& player = snapshot.players[i];
     if ((snapshot.phase == MatchPhase::Lobby && player.playerId != 0) ||
         (snapshot.phase != MatchPhase::Lobby &&
@@ -343,6 +338,30 @@ GameSnapshot NetworkProtocol::decodeGameSnapshot(
   return snapshot;
 }
 
+std::array<std::uint8_t, NetworkProtocol::kJoinPacketSize>
+NetworkProtocol::encodeJoin(const TeamProfile& profile) {
+  profile.validate();
+  std::array<std::uint8_t, kJoinPacketSize> packet{};
+  writeHeader(packet, 4);
+  packet[8] = profile.team;
+  std::copy(profile.tag.begin(), profile.tag.end(), packet.begin() + 9);
+  return packet;
+}
+
+static std::string readTag(std::span<const std::uint8_t> bytes) {
+  auto end = std::find(bytes.begin(), bytes.end(), 0);
+  if (std::any_of(end, bytes.end(), [](auto c) { return c != 0; }))
+    throw std::invalid_argument("Invalid tag padding");
+  return {bytes.begin(), end};
+}
+
+TeamProfile NetworkProtocol::decodeJoin(std::span<const std::uint8_t> packet) {
+  validateHeader(packet, kJoinPacketSize, 4);
+  TeamProfile profile{packet[8], readTag(packet.subspan(9))};
+  profile.validate();
+  return profile;
+}
+
 std::array<std::uint8_t, NetworkProtocol::kTeamSnapshotPacketSize>
 NetworkProtocol::encodeTeamSnapshot(const TeamSnapshot& snapshot) {
   validateTeamSnapshot(snapshot);
@@ -352,10 +371,12 @@ NetworkProtocol::encodeTeamSnapshot(const TeamSnapshot& snapshot) {
   packet[9] = snapshot.scores[0];
   packet[10] = snapshot.scores[1];
   for (std::size_t i = 0; i < TeamLobby::kSlotCount; ++i) {
+    std::copy(snapshot.tags[i].begin(), snapshot.tags[i].end(),
+              packet.begin() + 12 + 5 * TeamLobby::kSlotCount + i * TeamProfile::kTagLength);
     packet[12 + i] = static_cast<std::uint8_t>(snapshot.controllers[i]);
-    writeFloat(packet, 20 + i * 4, snapshot.respawnRemaining[i]);
+    writeFloat(packet, 12 + TeamLobby::kSlotCount + i * 4, snapshot.respawnRemaining[i]);
   }
-  for (std::size_t pair = 0; pair < 3; ++pair) {
+  for (std::size_t pair = 0; pair < TeamLobby::kTeamSize; ++pair) {
     GameSnapshot slice;
     slice.phase = snapshot.phase;
     for (std::size_t j = 0; j < 2; ++j) {
@@ -363,26 +384,27 @@ NetworkProtocol::encodeTeamSnapshot(const TeamSnapshot& snapshot) {
       slice.grenades[j] = snapshot.grenades[pair * 2 + j];
     }
     const auto encoded = encodeGameSnapshot(slice);
-    std::copy(encoded.begin(), encoded.end(), packet.begin() + 44 + pair * encoded.size());
+    std::copy(encoded.begin(), encoded.end(), packet.begin() + kTeamSlices + pair * encoded.size());
   }
   return packet;
 }
 
 TeamSnapshot NetworkProtocol::decodeTeamSnapshot(std::span<const std::uint8_t> packet) {
   validateHeader(packet, kTeamSnapshotPacketSize, kTeamSnapshotType);
-  if (packet[11] != 0 || packet[18] != 0 || packet[19] != 0) {
+  if (packet[11] != 0) {
     throw std::invalid_argument("Invalid team snapshot reserved bytes");
   }
   TeamSnapshot snapshot;
   snapshot.localSlot = packet[8];
   snapshot.scores = {packet[9], packet[10]};
   for (std::size_t i = 0; i < TeamLobby::kSlotCount; ++i) {
+    snapshot.tags[i] = readTag(packet.subspan(12 + 5 * TeamLobby::kSlotCount + i * TeamProfile::kTagLength, TeamProfile::kTagLength));
     snapshot.controllers[i] = static_cast<SlotController>(packet[12 + i]);
-    snapshot.respawnRemaining[i] = readFloat(packet, 20 + i * 4);
+    snapshot.respawnRemaining[i] = readFloat(packet, 12 + TeamLobby::kSlotCount + i * 4);
   }
-  for (std::size_t pair = 0; pair < 3; ++pair) {
+  for (std::size_t pair = 0; pair < TeamLobby::kTeamSize; ++pair) {
     const auto slice = decodeGameSnapshot(
-        packet.subspan(44 + pair * kGameSnapshotPacketSize, kGameSnapshotPacketSize));
+        packet.subspan(kTeamSlices + pair * kGameSnapshotPacketSize, kGameSnapshotPacketSize));
     if (pair == 0) snapshot.phase = slice.phase;
     if (slice.phase != snapshot.phase) {
       throw std::invalid_argument("Inconsistent team snapshot phase");

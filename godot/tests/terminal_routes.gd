@@ -33,7 +33,7 @@ func _run() -> void:
 	await physics_frame
 	var state: Dictionary = session.get_state()
 	var west: Vector3 = state.players[0].position
-	var east: Vector3 = state.players[3].position
+	var east: Vector3 = state.players[10].position
 	_check(east.x - west.x > 80.0, "Teams must spawn in their own outer yards")
 	var space := session.get_world_3d().direct_space_state
 	var capsule := CapsuleShape3D.new()

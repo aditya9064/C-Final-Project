@@ -1,11 +1,17 @@
 extends PanelContainer
 
+const Roster := preload("res://scripts/team_roster.gd")
+
 const MatchStyle := preload("res://scripts/match_style.gd")
 
+var identity := VBoxContainer.new()
+var selected_team := 0
+var team_choices: Array[Button] = []
+var tag := LineEdit.new()
 var address := LineEdit.new()
 var port := SpinBox.new()
 var host_button := MatchStyle.button("Host a lobby")
-var join_button := MatchStyle.button("Join host")
+var join_button: Button
 var solo_button := MatchStyle.button("DEPLOY    →", true)
 var start_button := MatchStyle.button("START MATCH    →", true)
 var resume := MatchStyle.button("RESUME    →", true)
@@ -33,8 +39,33 @@ func setup(team_mode: bool, web_mode: bool) -> void:
 	add_child(column)
 	column.add_child(MatchStyle.label("F I R E T E A M    /    S K I R M I S H", 12, MatchStyle.ACCENT))
 	column.add_child(MatchStyle.label("STRIKE YARD" if teams else "COURTYARD", 36))
-	description = MatchStyle.label("Team deathmatch   /   3v3   /   First to 30" if teams else "Elimination   /   Duel", 13, MatchStyle.MUTED)
+	description = MatchStyle.label("Team deathmatch   /   10v10   /   First to 75" if teams else "Elimination   /   Duel", 13, MatchStyle.MUTED)
 	column.add_child(description)
+	column.add_child(identity)
+	identity.add_child(MatchStyle.label("CHOOSE TEAM", 12, MatchStyle.ACCENT))
+	var team_row := HBoxContainer.new()
+	identity.add_child(team_row)
+	for name_text in ["Auto", "Teal", "Orange"]:
+		var choice := MatchStyle.button(name_text)
+		choice.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		team_row.add_child(choice)
+		team_choices.append(choice)
+		choice.pressed.connect(_select_team.bind(team_choices.size() - 1))
+	var tag_row := HBoxContainer.new()
+	identity.add_child(tag_row)
+	tag_row.add_child(MatchStyle.label("PLAYER TAG", 12, MatchStyle.MUTED))
+	tag_row.add_child(tag)
+	tag.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tag.max_length = 10
+	tag.placeholder_text = "Your tag"
+	tag.tooltip_text = "Up to 10 letters, numbers, dashes or underscores"
+	var config := ConfigFile.new()
+	if config.load("user://team_profile.cfg") == OK:
+		selected_team = clampi(int(config.get_value("player", "team", 0)), 0, 2)
+		tag.text = str(config.get_value("player", "tag", ""))
+	_select_team(selected_team)
+	join_button = MatchStyle.button("JOIN MATCH" if web else "Join host", web)
 	for b in [solo_button, resume, start_button, rematch_button, lan]:
 		column.add_child(b)
 	column.add_child(network)
@@ -57,20 +88,32 @@ func setup(team_mode: bool, web_mode: bool) -> void:
 		row.add_child(b)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	host_button.visible = not web
-	join_button.text = "JOIN MATCH    →" if web else "Join host"
+	join_button.text = "JOIN MATCH" if web else "Join host"
 	network.visible = web
 	lan.pressed.connect(func(): network.visible = not network.visible)
-	mode.text = "Switch to Courtyard duel" if teams else "Switch to Strike Yard 3v3"
+	mode.text = "Switch to Courtyard duel" if teams else "Switch to Strike Yard 10v10"
 	column.add_child(mode)
 	column.add_child(leave)
 	status = MatchStyle.label("", 13, MatchStyle.ACCENT)
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(status)
-	help.text = "WASD  Move     Shift  Sprint     Space  Jump\nLMB  Fire     RMB  Aim     R  Reload\nC / Ctrl  Crouch     G  Grenade     Esc  Menu"
+	help.text = "WASD  Move     Shift  Sprint     Space  Jump\nLMB  Fire     RMB  Aim     R  Reload\nC / Ctrl  Crouch     G  Grenade     Esc  Menu\nTab  Team roster"
 	column.add_child(help)
+	var credits := LinkButton.new()
+	credits.text = "Asset credits"
+	credits.add_theme_font_size_override("font_size", 11)
+	credits.add_theme_color_override("font_color", MatchStyle.MUTED)
+	credits.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	column.add_child(credits)
+	var credit_dialog := AcceptDialog.new()
+	credit_dialog.title = "Asset credits"
+	credit_dialog.dialog_text = "Environment assets: Poly Haven, ambientCG and Quaternius (CC0).\nCharacter rig and animation: Quaternius (CC0).\nFirst-person model: [MW: 2019] Fennec (Viper's GMod MW Base)\nby VuckyZ on Sketchfab, CC BY-NC-SA 4.0. Original model and animations."
+	credits.add_child(credit_dialog)
+	credits.pressed.connect(func(): credit_dialog.popup_centered())
 	set_match(false, 0, false)
 
 func set_match(active: bool, phase: int, host: bool) -> void:
+	identity.visible = teams and not active
 	solo_button.visible = not active and not web
 	lan.visible = not active and not web
 	if active:
@@ -82,3 +125,23 @@ func set_match(active: bool, phase: int, host: bool) -> void:
 	start_button.visible = teams and active and phase == 0 and host
 	rematch_button.visible = active and phase == 2 and host
 	leave.visible = active
+
+func save_profile() -> bool:
+	tag.text = tag.text.strip_edges().to_upper()
+	if not Roster.valid_tag(tag.text):
+		return false
+	var config := ConfigFile.new()
+	config.set_value("player", "team", selected_team)
+	config.set_value("player", "tag", tag.text)
+	config.save("user://team_profile.cfg")
+	return true
+
+func _select_team(index: int) -> void:
+	selected_team = index
+	var colors := [MatchStyle.ACCENT, Color("#69d9d3"), Color("#ffad6a")]
+	for i in team_choices.size():
+		var color: Color = colors[i]
+		var selected := i == index
+		var fill := color.darkened(0.68) if selected else Color("#283334")
+		team_choices[i].add_theme_stylebox_override("normal", MatchStyle.panel(fill, color if selected else Color.TRANSPARENT, 6))
+		team_choices[i].add_theme_color_override("font_color", color if selected else MatchStyle.MUTED)

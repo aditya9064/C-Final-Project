@@ -1,5 +1,7 @@
 extends CanvasLayer
 
+const Roster := preload("res://scripts/team_roster.gd")
+
 # Adapted from the HUD in Koushik's PR #20; only replicated state is displayed.
 const MatchStyle := preload("res://scripts/match_style.gd")
 const SquadMap := preload("res://scripts/squad_map.gd")
@@ -26,6 +28,10 @@ var feed_time := 0.0
 var last_life: Array = []
 var hit_cross: Control
 var health_tint: ColorRect
+var identity_label: Label
+var capture_hint: Label
+var roster_panel := PanelContainer.new()
+var roster_rows: Array[Label] = []
 var score_mode: Label
 var reticle_arms: Array[Control] = []
 var hit_time := 0.0
@@ -147,12 +153,36 @@ func _build_matchbar(root: Control) -> void:
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation",0)
 	panel.add_child(col)
-	score_mode = _label("TEAM DEATHMATCH  /  30",11,MatchStyle.ACCENT)
+	score_mode = _label("TEAM DEATHMATCH  /  75",11,MatchStyle.ACCENT)
 	col.add_child(score_mode)
 	score_mode.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	phase_label = _label("",20,MatchStyle.PAPER)
 	col.add_child(phase_label)
 	phase_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	identity_label = _label("", 12, MatchStyle.PAPER)
+	identity_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(identity_label)
+	root.add_child(roster_panel)
+	roster_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	roster_panel.offset_top = 106
+	roster_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	roster_panel.add_theme_stylebox_override("panel", _panel())
+	var columns := HBoxContainer.new()
+	columns.add_theme_constant_override("separation", 32)
+	roster_panel.add_child(columns)
+	for side in 2:
+		var column := VBoxContainer.new()
+		column.custom_minimum_size.x = 158
+		columns.add_child(column)
+		column.add_child(_label(Roster.NAMES[side], 16, TEAL if side == 0 else ORANGE))
+		for slot in Roster.SIDE:
+			var row := _label("", 13, MatchStyle.PAPER)
+			column.add_child(row)
+			roster_rows.append(row)
+	roster_panel.hide()
+	capture_hint = _label("Click the arena to enable mouse look", 13, MatchStyle.ACCENT)
+	capture_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(capture_hint)
 	result_label = _label("",15,MatchStyle.ACCENT)
 	col.add_child(result_label)
 
@@ -242,7 +272,7 @@ func update_state(state: Dictionary, controls_active: bool) -> void:
 	previous_player_id = player_id
 	previous_health = player.health
 	previous_shield = player.shield
-	var team_id := 1 if state.get("team_mode", false) or player_id == 1 else 2
+	var team_id := 1 if player_id <= (Roster.SIDE if state.get("team_mode", false) else 1) else 2
 	if _team_id != team_id:
 		_team_id = team_id
 		var accent := TEAL if team_id == 1 else ORANGE
@@ -260,16 +290,27 @@ func update_state(state: Dictionary, controls_active: bool) -> void:
 	shield_label.text = str(player.shield)
 	ammo_label.text = "RELOADING" if player.reloading else "%d / %d" % [player.ammo, player.max_ammo]
 	map.show_squad(state)
-	score_mode.text = "TEAM DEATHMATCH   /   FIRST TO 30" if state.get("team_mode",false) else "COURTYARD   /   DUEL"
+	score_mode.text = "TEAM DEATHMATCH   /   FIRST TO 75" if state.get("team_mode",false) else "COURTYARD   /   DUEL"
 	phase_label.text = PHASE_NAMES[state.phase]
+	capture_hint.visible = OS.has_feature("web") and controls_active and state.phase == 1 and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED
+	identity_label.visible = state.get("team_mode", false)
+	roster_panel.visible = identity_label.visible and Input.is_physical_key_pressed(KEY_TAB)
 	if state.get("team_mode", false):
+		var humans := 0
+		for i in state.players.size():
+			var entry: Dictionary = state.players[i]
+			humans += int(entry.controller == 1)
+			if roster_panel.visible:
+				var role := "YOU" if i == player_id - 1 else ("PLAYER" if entry.controller == 1 else "BOT")
+				roster_rows[i].text = "%s   ·   %s" % [Roster.display(entry, i), role]
+		identity_label.text = "%s  /  %s     ·     %d HUMAN  /  %d BOT" % [Roster.NAMES[team_id - 1], Roster.display(player, player_id - 1), humans, Roster.TOTAL - humans]
 		phase_label.text = "TEAL   %d - %d   ORANGE" % [state.scores[0],state.scores[1]]
 		var life := []
 		for i in state.players.size():
 			life.append(state.players[i].health > 0)
 			if last_life.size() == state.players.size() and last_life[i] and not life[i]:
-				var squad := "Teal" if i<3 else "Orange"
-				feed.text = "%s %02d   eliminated" % [squad,i%3+1]
+				var squad := "Teal" if i < Roster.SIDE else "Orange"
+				feed.text = "%s  /  %s   eliminated" % [squad, Roster.display(state.players[i], i)]
 				feed_time = 2.4
 		last_life = life
 	result_label.text = ""

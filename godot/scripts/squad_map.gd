@@ -1,5 +1,7 @@
 extends Control
 
+const Roster := preload("res://scripts/team_roster.gd")
+
 const Yard := preload("res://scripts/strike_yard.gd")
 var players: Array = []
 var local_id := 0
@@ -36,12 +38,13 @@ func _draw() -> void:
 		draw_rect(Rect2(pos - dimensions * 0.5, dimensions), Color("#89928b"))
 	for wagon: Vector2 in Yard.WAGONS:
 		draw_rect(Rect2(center + (wagon - Vector2(6.7, 1.5)) * map_scale, Vector2(13.4, 3) * map_scale), Color("#ac9370"))
-	for i in mini(3, players.size()):
+	var first := 0 if local_id <= Roster.SIDE else Roster.SIDE
+	for i in range(first, mini(first + Roster.SIDE, players.size())):
 		var player: Dictionary = players[i]
 		if not player.id or player.health <= 0:
 			continue
 		var dot := center + Vector2(player.position.x, player.position.z) * map_scale
 		var forward := Vector2(sin(player.yaw), -cos(player.yaw))
 		var side := forward.orthogonal()
-		var color := Color("#ffe395") if player.id == local_id else Color("#64d6d0")
+		var color := Color("#ffe395") if player.id == local_id else (Color("#64d6d0") if first == 0 else Color("#ffac6a"))
 		draw_colored_polygon(PackedVector2Array([dot + forward * 5.5, dot - forward * 3.5 + side * 3.5, dot - forward * 3.5 - side * 3.5]), color)

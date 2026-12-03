@@ -17,17 +17,26 @@ void checkSlot(std::size_t slot) {
 
 }  // namespace
 
-TeamMatch::TeamMatch(std::uint64_t hostPeerId) : lobby_(hostPeerId) {}
+TeamMatch::TeamMatch(std::uint64_t hostPeerId, TeamProfile profile, bool dedicated)
+    : lobby_(hostPeerId, profile, dedicated) {}
 
-std::size_t TeamMatch::join(std::uint64_t peerId) {
-  const auto slot = lobby_.join(peerId);
+void TeamMatch::restart(std::uint64_t hostPeerId) {
+  lobby_.resetRound(hostPeerId);
+  scores_ = {};
+  damageDealt_ = {};
+  winner_ = -1;
+  start(hostPeerId);
+}
+
+std::size_t TeamMatch::join(std::uint64_t peerId, TeamProfile profile) {
+  const auto slot = lobby_.join(peerId, profile);
   inputs_[slot] = {};
   damageDealt_[slot] = 0;
   return slot;
 }
 
 void TeamMatch::leave(std::uint64_t peerId) {
-  for (std::size_t i = 0; i < TeamLobby::kTeamSize; ++i) {
+  for (std::size_t i = 0; i < TeamLobby::kSlotCount; ++i) {
     if (lobby_.slots()[i].controller == SlotController::Human &&
         lobby_.slots()[i].peerId == peerId) {
       lobby_.leave(peerId);
@@ -49,8 +58,9 @@ void TeamMatch::start(std::uint64_t peerId) {
 
 void TeamMatch::spawn(std::size_t slot) {
   const bool allied = slot < TeamLobby::kTeamSize;
-  const float x = allied ? -42.0f : 42.0f;
-  const float z = static_cast<float>(static_cast<int>(slot % TeamLobby::kTeamSize) - 1) * 1.5f;
+  const auto rank = slot % TeamLobby::kTeamSize;
+  const float x = (allied ? -1.0f : 1.0f) * (42.0f + 2.0f * (rank / 5));
+  const float z = static_cast<float>(static_cast<int>(rank % 5) - 1) * 1.5f;
   players_[slot] = std::make_unique<Player>(Vector3{x, 0.0f, z}, 100);
   respawn_[slot] = 0.0f;
   inputs_[slot] = {};
@@ -61,12 +71,13 @@ void TeamMatch::resetBot(std::size_t slot) {
   const float side = slot < TeamLobby::kTeamSize ? -1.0f : 1.0f;
   // The open ends of the engine hall, the signal road, and the rail siding.
   constexpr std::array<float, 3> lanes{-18.0f, 4.8f, 17.0f};
-  const float lane = lanes[slot % TeamLobby::kTeamSize];
+  const float lane = lanes[(slot % TeamLobby::kTeamSize) % lanes.size()] +
+                     static_cast<float>((slot % TeamLobby::kTeamSize) / 3) * 0.28f;
   bots_[slot] = Bot{{Vector3{side * 37.0f, 0, lane},
                      Vector3{side * 14.0f, 0, lane},
                      Vector3{-side * 14.0f, 0, lane},
                      Vector3{-side * 35.0f, 0, lane}},
-                    7.0f + static_cast<float>(slot) * 1.5f};
+                    7.0f + static_cast<float>(slot % TeamLobby::kTeamSize) * 1.5f};
 }
 
 void TeamMatch::rememberInput(std::size_t slot, const PlayerInput& input) {
@@ -102,7 +113,7 @@ void TeamMatch::rememberInput(std::size_t slot, const PlayerInput& input) {
 }
 
 void TeamMatch::submitHumanInput(std::uint64_t peerId, const PlayerInput& input) {
-  for (std::size_t i = 0; i < TeamLobby::kTeamSize; ++i) {
+  for (std::size_t i = 0; i < TeamLobby::kSlotCount; ++i) {
     if (lobby_.slots()[i].controller == SlotController::Human &&
         lobby_.slots()[i].peerId == peerId) {
       rememberInput(i, input);

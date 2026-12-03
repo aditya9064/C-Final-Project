@@ -1,12 +1,15 @@
-import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
+import { createReadStream, createWriteStream } from "node:fs";
+import { rename, stat } from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
+import { pipeline } from "node:stream/promises";
+import { createGzip } from "node:zlib";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../build-web");
-const port = 8080;
+const port = Number(process.env.PORT ?? 8080);
+const matchPort = Number(process.env.FIRETEAM_MATCH_PORT ?? 28770);
 const types = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -15,6 +18,19 @@ const types = {
   ".png": "image/png",
   ".svg": "image/svg+xml",
 };
+
+// Prepare once per export so simultaneous joins share the same compressed files.
+const compressed = new Set(["index.wasm", "index.pck", "index.js"]);
+await Promise.all([...compressed].map(async (name) => {
+  const file = path.join(root, name);
+  const gz = file + ".gz";
+  const source = await stat(file);
+  const existing = await stat(gz).catch(() => null);
+  if (existing && existing.mtimeMs >= source.mtimeMs) return;
+  const temp = gz + "." + process.pid;
+  await pipeline(createReadStream(file), createGzip({ level: 6 }), createWriteStream(temp));
+  await rename(temp, gz);
+}));
 
 const server = http.createServer(async (req, res) => {
   if (req.method !== "GET" && req.method !== "HEAD") {
@@ -34,18 +50,34 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   try {
-    const info = await stat(file);
+    if (!/^index(?:[.][a-z0-9-]+)+$/.test(path.relative(root, file)) || !(path.extname(file) in types)) {
+      res.writeHead(404).end("Not found");
+      return;
+    }
+    const gzip = compressed.has(path.basename(file)) &&
+      /(?:^|,)[ ]*gzip(?:[ ]*[,;]|$)/i.test(req.headers["accept-encoding"] ?? "");
+    const served = gzip ? file + ".gz" : file;
+    const info = await stat(served);
     if (!info.isFile()) {
       res.writeHead(404).end("Not found");
+      return;
+    }
+    const etag = `"${info.size.toString(16)}-${Math.trunc(info.mtimeMs).toString(16)}"`;
+    res.setHeader("ETag", etag);
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Vary", "Accept-Encoding");
+    if (req.headers["if-none-match"] === etag) {
+      res.writeHead(304).end();
       return;
     }
     res.writeHead(200, {
       "Content-Type": types[path.extname(file)] ?? "application/octet-stream",
       "Content-Length": info.size,
+      ...(gzip ? { "Content-Encoding": "gzip" } : {}),
       "X-Content-Type-Options": "nosniff",
     });
     if (req.method === "HEAD") res.end();
-    else createReadStream(file).on("error", (error) => {
+    else createReadStream(served).on("error", (error) => {
       console.error("Failed to read exported file:", error.message);
       res.destroy(error);
     }).pipe(res);
@@ -68,7 +100,7 @@ server.on("upgrade", (req, socket, head) => {
     socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
     return;
   }
-  const upstream = net.connect(28770, "127.0.0.1");
+  const upstream = net.connect(matchPort, "127.0.0.1");
   upstream.on("connect", () => {
     const headers = [];
     for (let i = 0; i < req.rawHeaders.length; i += 2) {

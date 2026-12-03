@@ -12,10 +12,10 @@
 
 namespace fireteam {
 
-// Host-owned 3v3 rules. Networking and collision stay outside the core.
+// Host-owned 10v10 rules. Networking and collision stay outside the core.
 class TeamMatch {
  public:
-  static constexpr int kWinningScore = 30;
+  static constexpr int kWinningScore = 75;
   static constexpr float kRespawnSeconds = 4.0f;
   static constexpr float kInputTimeoutSeconds = 0.25f;
 
@@ -25,9 +25,10 @@ class TeamMatch {
   using GrenadeHandler = std::function<void(std::size_t, float, float)>;
   using VisibilityResolver = std::function<bool(std::size_t, std::size_t)>;
 
-  explicit TeamMatch(std::uint64_t hostPeerId);
-  std::size_t join(std::uint64_t peerId);
+  explicit TeamMatch(std::uint64_t hostPeerId, TeamProfile profile = {}, bool dedicated = false);
+  std::size_t join(std::uint64_t peerId, TeamProfile profile = {});
   void leave(std::uint64_t peerId);
+  void restart(std::uint64_t hostPeerId);
   void start(std::uint64_t peerId);
   // Peer IDs must come from the server transport, not from client payloads.
   void submitHumanInput(std::uint64_t peerId, const PlayerInput& input);

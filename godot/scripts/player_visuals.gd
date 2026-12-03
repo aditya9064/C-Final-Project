@@ -1,5 +1,7 @@
 extends Node3D
 
+const Roster := preload("res://scripts/team_roster.gd")
+
 const StrideDirection := preload("res://scripts/stride_direction.gd")
 const SOLDIERS := [
 	"res://assets/models/characters/teal_soldier.glb",
@@ -67,7 +69,7 @@ func setup(session: Node3D, camera: Camera3D) -> bool:
 	reload_audio.volume_db = -11
 	add_child(reload_audio)
 	var team_mode: bool = session.get_state().get("team_mode", false)
-	for index in range(6 if team_mode else 2):
+	for index in range(session.get_state().players.size()):
 		var body_name := "TeamPlayer%d" % (index + 1) if team_mode else ("HostPlayer" if index == 0 else "ClientPlayer")
 		var body := session.get_node(body_name) as CollisionObject3D
 		# The C++ capsule remains the collision shape; only its debug mesh is hidden.
@@ -75,7 +77,7 @@ func setup(session: Node3D, camera: Camera3D) -> bool:
 			if child is MeshInstance3D:
 				child.hide()
 
-		var model_index := (0 if index < 3 else 1) if team_mode else index
+		var model_index := (0 if index < Roster.SIDE else 1) if team_mode else index
 		var soldier := _make_soldier(SOLDIERS[model_index], WEAPONS[model_index])
 		if soldier == null:
 			return false
@@ -100,7 +102,7 @@ func setup(session: Node3D, camera: Camera3D) -> bool:
 		audio.position.y = 1.4
 		remote_shots.append(audio)
 		# Keep presentation independent of the authoritative collision body.
-		if team_mode and index < 3:
+		if team_mode and index < Roster.SIDE:
 			var ally := Label3D.new()
 			ally.text = "◆"
 			ally.font_size = 36
@@ -489,8 +491,12 @@ func _make_viewmodel() -> Node3D:
 	return pivot
 
 
+var packed_scenes := {}
+
 func _instantiate(path: String) -> Node3D:
-	var scene := load(path) as PackedScene
+	if not packed_scenes.has(path):
+		packed_scenes[path] = load(path)
+	var scene := packed_scenes[path] as PackedScene
 	if scene == null:
 		push_error("Could not load player model: " + path)
 		return null

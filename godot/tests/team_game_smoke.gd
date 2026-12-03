@@ -99,18 +99,18 @@ func _run() -> void:
 	_check(first.get_state().phase == 1, "First teammate did not receive team match")
 	await physics_frame
 	await physics_frame
-	_check(game.player_visuals.soldiers.size() == 6, "Six soldier visuals must load")
+	_check(game.player_visuals.soldiers.size() == 20, "Twenty soldier visuals must load")
 	_check(not game.session.get_node("TeamPlayer1").visible, "Local model must be hidden")
-	_check(game.session.get_node("TeamPlayer4").visible, "Opponent must be visible")
+	_check(game.session.get_node("TeamPlayer11").visible, "Opponent must be visible")
 	_check(game.hud.phase_label.text.contains("0 - 0"), "HUD must show team score")
 	var completed: Dictionary = game.session.get_state().duplicate(true)
 	completed.phase = 2
-	completed.scores[0] = 30
+	completed.scores[0] = 75
 	completed.winner_id = 1
 	game.hud.update_state(completed, false)
 	_check(game.hud.visible and game.hud.result_label.text == "TEAL WINS",
 		"Team result must remain visible while the menu is open")
-	var shot_direction: Vector3 = game.session.get_state().players[4].position - game.session.get_state().players[1].position
+	var shot_direction: Vector3 = game.session.get_state().players[11].position - game.session.get_state().players[1].position
 	var shot_yaw := atan2(shot_direction.x, -shot_direction.z)
 	var shot_pitch := atan2(shot_direction.y, Vector2(shot_direction.x, shot_direction.z).length())
 	_check(first.set_input(0, 0, shot_yaw, shot_pitch, true, false, true), "Teammate input failed")
@@ -132,20 +132,20 @@ func _run() -> void:
 		await physics_frame
 	_check(first.get_state().players[1].crouching and game.session.get_state().players[1].crouching,
 		"Teammate crouch must be authoritative and replicated")
-	_check(game.session.damage_player(2, 4, 25), "Could not apply teammate damage")
+	_check(game.session.damage_player(2, 11, 25), "Could not apply teammate damage")
 	for frame in range(60):
 		if first.get_state().players[1].damage_dealt == 25:
 			break
 		await physics_frame
 	_check(first.get_state().players[1].damage_dealt == 25 and first.get_state().players[0].damage_dealt == 0,
 		"Confirmed damage must replicate only to the attacking teammate")
-	var initial: Vector3 = game.session.get_state().players[4].position
+	var initial: Vector3 = game.session.get_state().players[11].position
 	var greatest_distance := 0.0
 	for frame in range(100):
 		await physics_frame
-		greatest_distance = maxf(greatest_distance, game.session.get_state().players[4].position.distance_to(initial))
+		greatest_distance = maxf(greatest_distance, game.session.get_state().players[11].position.distance_to(initial))
 	_check(greatest_distance > 0.1, "Opponent bot must move even while engaging")
-	_check(game.session.damage_player(4, 3, 30), "Could not damage allied bot")
+	_check(game.session.damage_player(11, 3, 30), "Could not damage allied bot")
 	var shield_before_join: int = game.session.get_state().players[2].shield
 	_check(second.join_game("127.0.0.1", game.session.get_state().port), "Late teammate could not connect")
 	for frame in range(300):
@@ -154,14 +154,14 @@ func _run() -> void:
 		await physics_frame
 	_check(second.get_state().local_player_id == 3, "Late teammate must replace allied bot")
 	_check(second.get_state().players[2].shield == shield_before_join, "Late join must preserve shield")
-	_check(game.session.damage_player(1, 4, 200), "Could not eliminate opponent")
+	_check(game.session.damage_player(1, 11, 200), "Could not eliminate opponent")
 	for frame in range(120):
 		if first.get_state().scores[0] == 1:
 			break
 		await physics_frame
 	_check(first.get_state().scores[0] == 1, "Elimination score must replicate")
-	_check(first.get_state().players[3].health == 0, "Elimination must replicate")
-	_check(first.get_state().players[3].respawn_remaining > 0, "Respawn timer must replicate")
+	_check(first.get_state().players[10].health == 0, "Elimination must replicate")
+	_check(first.get_state().players[10].respawn_remaining > 0, "Respawn timer must replicate")
 	game.grenade_pending = true
 	for frame in range(60):
 		if game.session.get_state().grenades[0].active:
@@ -176,7 +176,7 @@ func _run() -> void:
 	_check(game.session.get_state().players[2].controller == 2, "Disconnected teammate must become a bot")
 	var respawned := false
 	for frame in range(720):
-		var player: Dictionary = game.session.get_state().players[3]
+		var player: Dictionary = game.session.get_state().players[10]
 		if player.health == 100 and player.shield == 100:
 			respawned = true
 			break
@@ -193,10 +193,10 @@ func _run() -> void:
 	await physics_frame
 	await physics_frame
 	combat._on_shot_fired(1, PI / 2.0, 0.0, 25, 300.0)
-	_check(probe.get_state().players[3].shield == 100, "Central freight must block the spawn-to-spawn shot")
-	var enemy: Vector3 = probe.get_state().players[3].position
+	_check(probe.get_state().players[10].shield == 100, "Central freight must block the spawn-to-spawn shot")
+	var enemy: Vector3 = probe.get_state().players[10].position
 	combat._explode(enemy + Vector3.UP, 1)
-	_check(probe.get_state().players[3].shield == 0 and probe.get_state().players[3].health == 100, "Grenade blast must remove the opponent shield")
+	_check(probe.get_state().players[10].shield == 0 and probe.get_state().players[10].health == 100, "Grenade blast must remove the opponent shield")
 	_check(probe.get_state().players[1].health == 100 and probe.get_state().players[1].shield == 100,
 		"Team grenade must not damage allies")
 	await _check_crouch_clearance(probe, "TeamPlayer1")

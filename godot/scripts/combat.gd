@@ -1,5 +1,7 @@
 extends Node
 
+const Roster := preload("res://scripts/team_roster.gd")
+
 const EYE_HEIGHT := 1.63
 const CROUCH_EYE_HEIGHT := 0.92
 const CROUCH_HEIGHT := 1.1
@@ -24,7 +26,7 @@ func _eye_height(player: Dictionary) -> float:
 func setup(host_session: Node3D) -> void:
 	session = host_session
 	authoritative_session = session.has_method("set_grenade_state")
-	for index in range(6 if session.get_state().get("team_mode", false) else 2):
+	for index in range(session.get_state().players.size()):
 		grenades.append(null)
 		grenade_times.append(0.0)
 		remote_grenades.append(null)
@@ -37,15 +39,20 @@ func _physics_process(delta: float) -> void:
 		return
 	var state: Dictionary = session.get_state()
 	if state.get("team_mode", false) and authoritative_session and state.host and state.phase == 1:
-		for bot in range(6):
-			for target in range(6):
-				if (bot < 3) == (target < 3):
-					continue
+		# Sample each bot's opponents every four ticks. The simulation keeps the last result.
+		var batch := Engine.get_physics_frames() % 4
+		for bot in range(batch, state.players.size(), 4):
+			var actor: Dictionary = state.players[bot]
+			if actor.controller != 2 or actor.health <= 0:
+				continue
+			var first := Roster.SIDE if bot < Roster.SIDE else 0
+			var eye: Vector3 = actor.position + Vector3.UP * _eye_height(actor)
+			for target in range(first, first + Roster.SIDE):
+				var other: Dictionary = state.players[target]
 				var visible := false
-				if state.players[bot].controller == 2 and state.players[bot].health > 0 and state.players[target].health > 0:
-					var origin: Vector3 = state.players[bot].position + Vector3.UP * _eye_height(state.players[bot])
-					var destination: Vector3 = state.players[target].position + Vector3.UP * _eye_height(state.players[target])
-					var query := PhysicsRayQueryParameters3D.create(origin, destination, 1)
+				if other.health > 0 and actor.position.distance_squared_to(other.position) <= 42.0 * 42.0:
+					var destination: Vector3 = other.position + Vector3.UP * _eye_height(other)
+					var query := PhysicsRayQueryParameters3D.create(eye, destination, 1)
 					visible = session.get_world_3d().direct_space_state.intersect_ray(query).is_empty()
 				session.set_bot_visibility(bot + 1, target + 1, visible)
 	if state.solo and state.phase == 1:

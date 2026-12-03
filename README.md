@@ -5,11 +5,11 @@
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-blue.svg)
 ![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
 
-Fireteam: Skirmish is a C++20 and Godot first-person LAN game. The default map,
-**Strike Yard**, is a 3v3 team deathmatch at Northline Engine Works. Its 104 × 68 m
+Fireteam: Skirmish is a C++20 and Godot first-person game for desktop browsers and native LAN play. The default map,
+**Strike Yard**, is a 10v10 team deathmatch at Northline Engine Works. Its 104 × 68 m
 rail terminal has a walk-through engine hall, a service road under the gantry,
 and a rail siding. Two ramps connect the raised loading dock to the street. Select **Deploy**
-to play alongside two bots, or **Play over LAN** to host or join friends.
+in the native game for solo play, or **Join Match** in a browser to enter the shared round.
 **Switch to Courtyard duel** opens the original two-player arena.
 
 > **Course:** CSC2210 Procedural and Object-Oriented C++ — Dr. Chibuzo Ukegbu
@@ -36,12 +36,7 @@ to play alongside two bots, or **Play over LAN** to host or join friends.
 is a playable two-player match in one compact arena: first-person movement
 and mouse-look, one hitscan rifle, 3D hit detection, health, elimination,
 and a match result. The host owns authoritative match state; ENet carries
-the messages between instances. A 5v5 mode and extra maps are stretch goals,
-not prerequisites for a complete project. An additional 3v3 LAN mode supports
-the host and up to two friends against three bots. Its waiting lobby lets the
-host start early, filling open allied slots with bots; late friends replace
-those bots. A local browser prototype is available; public hosting and
-internet play are not yet implemented or verified.
+the messages between instances. Strike Yard expands this into two teams of ten. Humans choose a team and a tag. Bots occupy vacant slots on both teams. Browsers share one server-owned match over WebSockets.
 
 Full project rationale, scope, and design justification are in the
 [project proposal](docs/proposal.md) ([PDF](docs/proposal.pdf)).
@@ -55,21 +50,20 @@ Full project rationale, scope, and design justification are in the
 - 100 shield and 100 health per player; shield absorbs damage first
 - Host-authoritative match result, replicated to both players
 - Separate solo match against one patrol-and-engage bot
-- 3v3 LAN lobby, host-controlled start, bots, late joining and rematches
-- Team score to 30, four-second respawns, and no team-mode friendly fire
+- 10v10 team lobby with bot backfill, team selection, player tags and mid-round joining
+- Team score to 75, four-second respawns, and no team-mode friendly fire
 - Host-authoritative thrown grenades with physics, blast falloff, and cover
 - Clean OOP structure: polymorphic `Entity` hierarchy, RAII-wrapped
   networking, explicit `GameState` state machine
 
 ### Stretch goals
-- Public hosting and larger matches
+- Persistent multi-room hosting
 
 ## Demo
 
-![A first-person view of a 3v3 match in Strike Yard](docs/evidence/strike-yard-playtest.jpg)
+![Orange's view of the 10v10 browser match, with both team rosters open](docs/evidence/strike-yard-10v10.jpg)
 
-Captured in the expanded rail terminal during a local six-player match. The squad
-map shows the engine hall, signal box, loading dock, railcars and teammates.
+Two desktop browser clients joined the same public match as LYRA and ORBIT. The roster shows the remaining 18 seats occupied by bots.
 
 ## Architecture
 
@@ -269,28 +263,15 @@ raylib smoke test is preserved behind
 `-DFIRETEAM_BUILD_LEGACY_SMOKE=ON`; core-only tests can use
 `-DFIRETEAM_BUILD_GODOT=OFF`.
 
-In Strike Yard, **Deploy** starts a match immediately. **Play over LAN** exposes
-host and join controls. The host starts the lobby, and friends can replace allied
-bots during play. Hold Shift while moving forward to sprint. Aiming slows
-movement, and sustained fire lifts the sights. A squad map tracks teammates.
-The first team to reach 30 eliminations wins.
+In Strike Yard, choose Teal, Orange or Auto-assign and enter an optional tag of up to ten letters, numbers, dashes or underscores. The top HUD shows your team and tag, both scores and how many bots are playing. Hold **Tab** to view both rosters. The first team to reach 75 eliminations wins. Players respawn after four seconds with full health and shield.
 
-Players respawn after four seconds with full health and shield. Team-mode
-grenades do not damage allies or the thrower. Bots fire, reload and throw
-grenades, but use simple waypoints rather than full pathfinding. LAN play requires matching
-builds and UDP access; separate computers and internet play are not yet
-verified.
+The native **Deploy** button starts a round with 19 bots. **Play over LAN** opens the native host and join controls. Friends can join either team. Their seats return to bots when they leave.
 
-### Local browser prototype
+### Browser multiplayer
 
-The browser prototype uses the same arena and an authoritative native C++
-match running in a separate headless Godot process. The first player to join
-controls match start and rematch; up to two others can join, including after
-the match starts. Empty allied slots are bots. If the first player leaves, the
-room closes for everyone and resets.
+The first browser player starts a 10v10 match automatically. Up to 20 people can share the room. The server keeps playing when someone leaves, starts the next round after eight seconds and resets when the last player disconnects. Desktop browsers need WebGL 2, a mouse and a keyboard.
 
-Build the native extension as above, install the Godot 4.7 Web export
-templates, and install Node.js 18 or newer. From the repository root:
+To host, build the native extension as above and install the Godot 4.7 web export templates and Node.js 18 or newer. Export from the repository root.
 
 ```bash
 mkdir -p build-web
@@ -298,25 +279,20 @@ mkdir -p build-web
 <godot> --headless --path godot --export-release Web ../build-web/index.html
 ```
 
-In two separate terminals, run:
+Run the game host and web server in separate terminals.
 
 ```bash
 <godot> --headless --path godot res://scenes/web_host.tscn
 node web/serve.mjs
 ```
 
-Open `http://127.0.0.1:8080` in a desktop browser. Select **Join match**; the first
-player selects **Start match**, then click outside the menu to capture the
-mouse. The exported assets currently download approximately 190 MB.
-The browser version disables dynamic sun shadows for performance and sends
-match snapshots about 30 times per second. It remains server-authoritative
-without client-side movement prediction, and frame rate varies by device.
+Open `http://127.0.0.1:8080` and select **Join Match**. To share a temporary HTTPS address, run the following in another terminal with Cloudflare Tunnel installed. Share its printed address and keep all three processes running.
 
-Both servers deliberately listen on localhost only. This is a local development
-prototype, **not a public website**: deployment still requires a host, HTTPS and
-secure WebSocket proxying, internet and cross-browser testing, and review of
-asset distribution rights and public-facing security. No accounts or
-matchmaking are provided.
+```bash
+cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080
+```
+
+The Node server serves the exported files and proxies same-origin `/game` WebSocket connections to the simulation. `PORT` sets the HTTP port. To change the match port, pass `-- --web-port=28782` to the Godot host and set `FIRETEAM_MATCH_PORT=28782` for Node. The simulation sends 20 snapshots per second. The initial download is about 177 MiB with gzip.
 
 ## Project structure
 

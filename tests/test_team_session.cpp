@@ -48,14 +48,14 @@ TEST_CASE("Team session admits friends before and after the host starts") {
   }));
   CHECK(first.snapshot().controllers[2] == SlotController::Bot);
 
-  host.applyDamage(3, 2, 30);
+  host.applyDamage(10, 2, 30);
   second.join("127.0.0.1", host.port());
   REQUIRE(pump(host, first, second, [&] {
     return second.connected() && second.snapshot().localSlot == 2 &&
            second.snapshot().controllers[2] == SlotController::Human;
   }));
   CHECK(second.snapshot().players[2].shield == 70);
-  CHECK_THROWS_AS(second.applyDamage(2, 3, 10), std::logic_error);
+  CHECK_THROWS_AS(second.applyDamage(2, 10, 10), std::logic_error);
   PlayerInput input;
   input.moveZ = 1.0f;
   input.crouch = true;
@@ -71,7 +71,7 @@ TEST_CASE("Team session admits friends before and after the host starts") {
     return second.snapshot().players[2].position.y > 0.1f &&
            first.snapshot().players[2].position.y > 0.1f;
   }));
-  host.applyDamage(2, 3, 25);
+  host.applyDamage(2, 10, 25);
   REQUIRE(pump(host, first, second, [&] { return second.snapshot().players[2].damageDealt == 25; }));
   second.stop();
   REQUIRE(pump(host, first, second, [&] {
@@ -87,20 +87,20 @@ TEST_CASE("Team session finishes and starts a fresh rematch") {
   host.setVisibilityResolver([](std::size_t, std::size_t) { return false; });
   host.host(0);
   host.startMatch();
-  for (int kill = 0; kill < 30; ++kill) {
-    host.applyDamage(0, 3, 200);
-    if (kill < 29) {
+  for (int kill = 0; kill < fireteam::TeamMatch::kWinningScore; ++kill) {
+    host.applyDamage(0, 10, 200);
+    if (kill + 1 < fireteam::TeamMatch::kWinningScore) {
       for (int tick = 0; tick < 101; ++tick) host.step(0.1f);
     }
 
   }
   CHECK(host.snapshot().phase == MatchPhase::MatchOver);
-  CHECK(host.snapshot().scores[0] == 30);
+  CHECK(host.snapshot().scores[0] == fireteam::TeamMatch::kWinningScore);
   host.restartMatch();
   CHECK(host.snapshot().phase == MatchPhase::InGame);
   CHECK(host.snapshot().scores[0] == 0);
-  CHECK(host.snapshot().players[3].health == 100);
-  CHECK(host.snapshot().players[3].shield == 100);
+  CHECK(host.snapshot().players[10].health == 100);
+  CHECK(host.snapshot().players[10].shield == 100);
   CHECK_THROWS_AS(host.restartMatch(), std::logic_error);
 }
 
@@ -121,7 +121,11 @@ TEST_CASE("A malformed team peer is removed without disconnecting the other play
     host.step(0.01f);
     friendClient.step(0.01f);
     if (auto event = badClient.pollEvent(1);
-        event && event->type == NetworkEventType::Connected) badConnected = true;
+        event && event->type == NetworkEventType::Connected) {
+      badConnected = true;
+      badClient.sendToServer(fireteam::NetworkProtocol::encodeJoin({1, "VISITOR"}));
+      badClient.flush();
+    }
   }
   REQUIRE(badConnected);
   REQUIRE(host.snapshot().controllers[2] == SlotController::Human);

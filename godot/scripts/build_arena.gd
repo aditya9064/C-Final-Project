@@ -1318,7 +1318,8 @@ func _setup_camera() -> void:
 		RenderingServer.frame_post_draw.connect(_on_post_draw)
 	else:
 		_apply_view("overview")
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		if not OS.has_feature("web"):
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func _apply_view(name: String) -> void:
 	var v: Dictionary = VIEWS.get(name, VIEWS["overview"])

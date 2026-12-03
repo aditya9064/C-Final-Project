@@ -22,16 +22,20 @@ class TeamPeerError : public std::runtime_error {
 class TeamSession {
  public:
   ~TeamSession();
-  void host(std::uint16_t port);
-  void join(std::string_view address, std::uint16_t port);
+  void host(std::uint16_t port, TeamProfile profile = {}, bool dedicated = false);
+  void join(std::string_view address, std::uint16_t port, TeamProfile profile = {});
+  std::size_t admitGuest(std::uint64_t id, TeamProfile profile);
+  void leaveGuest(std::uint64_t id);
+  void guestInput(std::uint64_t id, const PlayerInput& input);
+  const Player* hostPlayer(std::size_t slot) const { return match_ ? match_->player(slot) : nullptr; }
   void stop();
   void startMatch();
   void restartMatch();
   void step(float deltaSeconds);
   void submitInput(const PlayerInput& input);
 
-  bool active() const { return network_ != nullptr; }
-  bool isHost() const { return network_ && network_->isServer(); }
+  bool active() const { return network_ || match_; }
+  bool isHost() const { return match_ != nullptr; }
   bool connected() const { return connected_; }
   std::uint16_t port() const { return network_ ? network_->port() : 0; }
   TeamSnapshot snapshot() const;
@@ -57,6 +61,9 @@ class TeamSession {
   std::unordered_map<std::uint64_t, std::size_t> slots_;
   std::array<GameSnapshot::GrenadeState, TeamLobby::kSlotCount> grenades_{};
   TeamSnapshot snapshot_{};
+  std::size_t hostSlot_ = 0;
+  TeamProfile joinProfile_{};
+  float snapshotElapsed_ = 0;
   bool connected_ = false;
   bool transportConnected_ = false;
   TeamMatch::CollisionResolver collisionResolver_;

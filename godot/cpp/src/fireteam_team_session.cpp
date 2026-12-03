@@ -35,8 +35,11 @@ std::uint16_t portFor(int port, bool allowZero) {
 
 void FireteamTeamSession::_bind_methods() {
   using namespace godot;
-  ClassDB::bind_method(D_METHOD("host_game", "port"), &FireteamTeamSession::host_game);
-  ClassDB::bind_method(D_METHOD("join_game", "address", "port"), &FireteamTeamSession::join_game);
+  ClassDB::bind_method(D_METHOD("host_game", "port", "team", "tag", "dedicated"), &FireteamTeamSession::host_game, DEFVAL(1), DEFVAL(String()), DEFVAL(false));
+  ClassDB::bind_method(D_METHOD("join_game", "address", "port", "team", "tag"), &FireteamTeamSession::join_game, DEFVAL(1), DEFVAL(String()));
+  ClassDB::bind_method(D_METHOD("admit_guest", "peer", "team", "tag"), &FireteamTeamSession::admit_guest);
+  ClassDB::bind_method(D_METHOD("leave_guest", "peer"), &FireteamTeamSession::leave_guest);
+  ClassDB::bind_method(D_METHOD("guest_input", "peer", "x", "z", "yaw", "pitch", "fire", "reload", "grenade", "crouch", "jump", "sprint"), &FireteamTeamSession::guest_input);
   ClassDB::bind_method(D_METHOD("start_match"), &FireteamTeamSession::start_match);
   ClassDB::bind_method(D_METHOD("restart_match"), &FireteamTeamSession::restart_match);
   ClassDB::bind_method(D_METHOD("stop_game"), &FireteamTeamSession::stop_game);
@@ -107,16 +110,38 @@ void FireteamTeamSession::report_error(const std::exception& error) {
   emit_signal("session_error", godot::String(error.what()));
 }
 
-bool FireteamTeamSession::host_game(int port) {
+static TeamProfile profileFor(int team, const godot::String& tag) {
+  if (team < 0 || team > 2) throw std::invalid_argument("Unknown team");
+  TeamProfile profile{static_cast<std::uint8_t>(team), tag.utf8().get_data()};
+  profile.validate();
+  return profile;
+}
+
+int FireteamTeamSession::admit_guest(int id, int team, godot::String tag) {
+  try { return static_cast<int>(session_.admitGuest(id, profileFor(team, tag)) + 1); }
+  catch (const std::exception&) { return 0; }
+}
+void FireteamTeamSession::leave_guest(int id) { session_.leaveGuest(id); }
+bool FireteamTeamSession::guest_input(int id, double x, double z, double yaw, double pitch,
+    bool fire, bool reload, bool grenade, bool crouch, bool jump, bool sprint) {
   try {
-    session_.host(portFor(port, true));
+    session_.guestInput(id, PlayerInput{.moveX = float(x), .moveZ = float(z), .yaw = float(yaw),
+        .pitch = float(pitch), .firePressed = fire, .reloadPressed = reload, .grenadePressed = grenade,
+        .crouch = crouch, .jumpPressed = jump, .sprint = sprint});
+    return true;
+  } catch (const std::exception&) { return false; }
+}
+
+bool FireteamTeamSession::host_game(int port, int team, godot::String tag, bool dedicated) {
+  try {
+    session_.host(portFor(port, true), profileFor(team, tag), dedicated);
     synchronize_bodies();
     return true;
   } catch (const std::exception& error) { report_error(error); return false; }
 }
-bool FireteamTeamSession::join_game(const godot::String& address, int port) {
+bool FireteamTeamSession::join_game(const godot::String& address, int port, int team, godot::String tag) {
   try {
-    session_.join(address.utf8().get_data(), portFor(port, false));
+    session_.join(address.utf8().get_data(), portFor(port, false), profileFor(team, tag));
     return true;
   } catch (const std::exception& error) { report_error(error); return false; }
 }
@@ -158,7 +183,7 @@ bool FireteamTeamSession::damage_player(int attacker, int target, int damage) {
 bool FireteamTeamSession::damage_blast(int attacker, const godot::Array& damage) {
   try {
     if (damage.size() != static_cast<int>(TeamLobby::kSlotCount)) {
-      throw std::invalid_argument("Team blast requires six damage values");
+      throw std::invalid_argument("Team blast requires one damage value per player");
     }
     std::array<int, TeamLobby::kSlotCount> values{};
     for (std::size_t i = 0; i < values.size(); ++i) {
@@ -191,15 +216,14 @@ godot::Dictionary FireteamTeamSession::get_state() const {
   const auto snapshot = session_.snapshot();
   godot::Dictionary state;
   state["team_mode"] = true;
-  state["local_player_id"] = session_.isHost() ? 1 :
-      (session_.connected() ? static_cast<int>(snapshot.localSlot + 1) : 0);
+  state["local_player_id"] = (session_.isHost() || session_.connected()) && snapshot.localSlot < TeamLobby::kSlotCount ? int(snapshot.localSlot + 1) : 0;
   state["port"] = static_cast<int>(session_.port());
   state["host"] = session_.isHost();
   state["active"] = session_.active();
   state["connected"] = session_.connected();
   state["solo"] = false;
   state["phase"] = static_cast<int>(snapshot.phase);
-  state["winner_id"] = snapshot.scores[0] == 30 ? 1 : (snapshot.scores[1] == 30 ? 2 : 0);
+  state["winner_id"] = snapshot.scores[0] == TeamMatch::kWinningScore ? 1 : (snapshot.scores[1] == TeamMatch::kWinningScore ? 2 : 0);
   godot::Array scores;
   scores.push_back(snapshot.scores[0]);
   scores.push_back(snapshot.scores[1]);
@@ -223,6 +247,7 @@ godot::Dictionary FireteamTeamSession::get_state() const {
     entry["max_shield"] = player.maxShield;
     entry["crouching"] = player.crouching;
     entry["damage_dealt"] = static_cast<std::int64_t>(player.damageDealt);
+    entry["tag"] = godot::String(snapshot.tags[i].c_str());
     entry["controller"] = static_cast<int>(snapshot.controllers[i]);
     entry["respawn_remaining"] = snapshot.respawnRemaining[i];
     players.push_back(entry);
@@ -238,8 +263,9 @@ godot::Dictionary FireteamTeamSession::get_state() const {
 
 Vector3 FireteamTeamSession::resolve_collision(std::size_t slot, Vector3 desired) {
   auto* body = bodies_.at(slot);
-  set_player_stance(collisions_.at(slot), session_.snapshot().players[slot].crouching);
-  body->set_position(toGodot(session_.snapshot().players[slot].position));
+  const auto* player = session_.hostPlayer(slot);
+  set_player_stance(collisions_.at(slot), player->crouching());
+  body->set_position(toGodot(player->position()));
   const auto collision = body->move_and_collide(toGodot(desired) - body->get_position());
   if (collision.is_valid()) {
     body->move_and_collide(collision->get_remainder().slide(collision->get_normal()));
@@ -249,7 +275,7 @@ Vector3 FireteamTeamSession::resolve_collision(std::size_t slot, Vector3 desired
 
 void FireteamTeamSession::synchronize_bodies() {
   const auto snapshot = session_.snapshot();
-  const auto localSlot = session_.isHost() ? 0 : snapshot.localSlot;
+  const auto localSlot = snapshot.localSlot;
   for (std::size_t i = 0; i < bodies_.size(); ++i) {
     auto* body = bodies_[i];
     if (!body) continue;

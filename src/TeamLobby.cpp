@@ -1,47 +1,48 @@
 #include "fireteam/TeamLobby.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 
 namespace fireteam {
 
-TeamLobby::TeamLobby(std::uint64_t hostPeerId) : hostPeerId_(hostPeerId) {
-  if (hostPeerId == 0) {
-    throw std::invalid_argument("Host peer ID must be nonzero");
-  }
-  slots_[0] = {SlotController::Human, hostPeerId};
+void TeamProfile::validate() const {
+  if (team > 2 || tag.size() > kTagLength ||
+      !std::all_of(tag.begin(), tag.end(), [](char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+      })) throw std::invalid_argument("Choose a team and a tag of up to 10 letters, numbers, - or _");
 }
 
-std::size_t TeamLobby::join(std::uint64_t peerId) {
-  if (peerId == 0) {
-    throw std::invalid_argument("Peer ID must be nonzero");
+TeamLobby::TeamLobby(std::uint64_t hostPeerId, TeamProfile profile, bool dedicated)
+    : hostPeerId_(hostPeerId) {
+  if (!hostPeerId) throw std::invalid_argument("Host peer ID must be nonzero");
+  if (!dedicated) join(hostPeerId, profile);
+}
+
+std::size_t TeamLobby::join(std::uint64_t peerId, TeamProfile profile) {
+  profile.validate();
+  if (!peerId) throw std::invalid_argument("Peer ID must be nonzero");
+  if (phase_ == MatchPhase::MatchOver) throw std::logic_error("Round complete. Next round starts shortly.");
+  std::array<std::size_t, 2> humans{};
+  for (std::size_t i = 0; i < slots_.size(); ++i) {
+    if (slots_[i].controller != SlotController::Human) continue;
+    if (slots_[i].peerId == peerId) throw std::invalid_argument("Peer already joined");
+    ++humans[i / kTeamSize];
   }
-  if (phase_ == MatchPhase::MatchOver) {
-    throw std::logic_error("Cannot join a completed match");
+  const auto team = profile.team ? profile.team - 1u : (humans[1] < humans[0] ? 1u : 0u);
+  if (humans[team] == kTeamSize) throw std::runtime_error("That team is full. Choose another team.");
+  for (std::size_t i = team * kTeamSize; i < (team + 1) * kTeamSize; ++i) {
+    if (slots_[i].controller == SlotController::Human) continue;
+    slots_[i] = {SlotController::Human, peerId, profile.tag};
+    return i;
   }
-  for (const auto& slot : slots_) {
-    if (slot.controller == SlotController::Human && slot.peerId == peerId) {
-      throw std::invalid_argument("Peer already joined");
-    }
-  }
-  for (std::size_t i = 1; i < kTeamSize; ++i) {
-    const auto controller = slots_[i].controller;
-    if (controller == SlotController::Empty ||
-        (phase_ == MatchPhase::InGame && controller == SlotController::Bot)) {
-      slots_[i] = {SlotController::Human, peerId};
-      return i;
-    }
-  }
-  throw std::runtime_error("The allied team is full");
+  throw std::logic_error("Inconsistent team roster");
 }
 
 void TeamLobby::leave(std::uint64_t peerId) {
-  if (peerId == 0 || peerId == hostPeerId_) {
-    throw std::invalid_argument("Invalid peer or host cannot leave the lobby");
-  }
-  for (std::size_t i = 1; i < kTeamSize; ++i) {
-    if (slots_[i].controller == SlotController::Human && slots_[i].peerId == peerId) {
-      slots_[i] = {phase_ == MatchPhase::InGame ? SlotController::Bot
-                                                : SlotController::Empty, 0};
+  if (!peerId || peerId == hostPeerId_) throw std::invalid_argument("Invalid peer or host cannot leave the lobby");
+  for (auto& slot : slots_) {
+    if (slot.peerId == peerId) {
+      slot = {};
       return;
     }
   }
@@ -49,24 +50,19 @@ void TeamLobby::leave(std::uint64_t peerId) {
 }
 
 void TeamLobby::start(std::uint64_t peerId) {
-  if (peerId != hostPeerId_) {
-    throw std::invalid_argument("Only the host can start the match");
-  }
-  if (phase_ != MatchPhase::Lobby) {
-    throw std::logic_error("Match has already started");
-  }
-  for (auto& slot : slots_) {
-    if (slot.controller == SlotController::Empty) {
-      slot = {SlotController::Bot, 0};
-    }
-  }
+  if (peerId != hostPeerId_) throw std::invalid_argument("Only the host can start the match");
+  if (phase_ != MatchPhase::Lobby) throw std::logic_error("Match has already started");
   phase_ = MatchPhase::InGame;
 }
 
+void TeamLobby::resetRound(std::uint64_t peerId) {
+  if (peerId != hostPeerId_) throw std::invalid_argument("Only the host can reset the round");
+  if (phase_ != MatchPhase::MatchOver) throw std::logic_error("Round is still in progress");
+  phase_ = MatchPhase::Lobby;
+}
+
 void TeamLobby::finish() {
-  if (phase_ != MatchPhase::InGame) {
-    throw std::logic_error("Only a running match can finish");
-  }
+  if (phase_ != MatchPhase::InGame) throw std::logic_error("Only a running match can finish");
   phase_ = MatchPhase::MatchOver;
 }
 

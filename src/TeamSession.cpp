@@ -10,9 +10,11 @@ namespace fireteam {
 
 TeamSession::~TeamSession() { stop(); }
 
-void TeamSession::host(std::uint16_t port) {
-  auto network = std::make_unique<NetworkManager>(NetworkManager::createServer(port, 2));
-  auto match = std::make_unique<TeamMatch>(1);
+void TeamSession::host(std::uint16_t port, TeamProfile profile, bool dedicated) {
+  std::unique_ptr<NetworkManager> network;
+  if (!dedicated) network = std::make_unique<NetworkManager>(
+      NetworkManager::createServer(port, TeamLobby::kSlotCount - 1));
+  auto match = std::make_unique<TeamMatch>(1, profile, dedicated);
   match->setCollisionResolver(collisionResolver_);
   match->setStandResolver(standResolver_);
   match->setFireHandler(fireHandler_);
@@ -20,11 +22,14 @@ void TeamSession::host(std::uint16_t port) {
   stop();
   network_ = std::move(network);
   match_ = std::move(match);
+  hostSlot_ = dedicated ? TeamLobby::kSlotCount : (profile.team == 2 ? TeamLobby::kTeamSize : 0);
 }
 
-void TeamSession::join(std::string_view address, std::uint16_t port) {
+void TeamSession::join(std::string_view address, std::uint16_t port, TeamProfile profile) {
+  profile.validate();
   auto network = std::make_unique<NetworkManager>(NetworkManager::connectTo(address, port));
   stop();
+  joinProfile_ = profile;
   network_ = std::move(network);
 }
 
@@ -62,20 +67,31 @@ void TeamSession::restartMatch() {
   if (!visibilityResolver_) {
     throw std::logic_error("Team bots require a visibility resolver");
   }
-  auto next = std::make_unique<TeamMatch>(1);
-  next->setCollisionResolver(collisionResolver_);
-  next->setStandResolver(standResolver_);
-  next->setFireHandler(fireHandler_);
-  next->setGrenadeHandler(grenadeHandler_);
-  for (std::size_t oldSlot = 1; oldSlot < TeamLobby::kTeamSize; ++oldSlot) {
-    for (auto& [id, slot] : slots_) {
-      if (slot == oldSlot) slot = next->join(id);
-    }
-  }
-  next->start(1);
-  match_ = std::move(next);
+  match_->restart(1);
   grenades_ = {};
   publish();
+}
+
+// The browser gateway owns these IDs and never accepts a slot or peer ID from the wire.
+std::size_t TeamSession::admitGuest(std::uint64_t id, TeamProfile profile) {
+  requireHost();
+  if (network_ || id < 2) throw std::logic_error("Dedicated guest admission required");
+  const auto seat = match_->join(id, profile);
+  grenades_[seat] = {};
+  return seat;
+}
+
+void TeamSession::leaveGuest(std::uint64_t id) {
+  requireHost();
+  const auto& seats = match_->lobby().slots();
+  for (std::size_t i = 0; i < seats.size(); ++i)
+    if (seats[i].peerId == id) grenades_[i] = {};
+  match_->leave(id);
+}
+
+void TeamSession::guestInput(std::uint64_t id, const PlayerInput& input) {
+  requireHost();
+  match_->submitHumanInput(id, input);
 }
 
 void TeamSession::removePeer(std::uint64_t id) {
@@ -91,27 +107,25 @@ void TeamSession::step(float deltaSeconds) {
   if (!std::isfinite(deltaSeconds) || deltaSeconds < 0.0f) {
     throw std::invalid_argument("Team session time must be finite and non-negative");
   }
-  if (!network_) return;
+  if (!active()) return;
   const float dt = std::min(deltaSeconds, 0.1f);
-  for (int count = 0; count < 128; ++count) {
+  for (int count = 0; network_ && count < 128; ++count) {
     auto event = network_->pollEvent();
     if (!event) break;
     if (isHost()) {
       if (event->type == NetworkEventType::Connected) {
-        try {
-          const auto slot = match_->join(event->peerId);
-          grenades_[slot] = {};
-          slots_.emplace(event->peerId, slot);
-        } catch (const std::exception& error) {
-          network_->disconnectPeer(event->peerId);
-          throw TeamPeerError(std::string("Team peer rejected: ") + error.what());
-        }
+        continue;  // The reliable join message supplies the team and tag.
       } else if (event->type == NetworkEventType::Disconnected) {
         removePeer(event->peerId);
       } else {
         try {
           if (!slots_.contains(event->peerId)) {
-            throw std::invalid_argument("Peer has no assigned team slot");
+            const auto profile = NetworkProtocol::decodeJoin(event->payload);
+            auto slot = match_->join(event->peerId, profile);
+            grenades_[slot] = {};
+            slots_.emplace(event->peerId, slot);
+            snapshotElapsed_ = 1.0f;
+            continue;
           }
           auto input = NetworkProtocol::decodeClientInput(event->payload);
           if (match_->lobby().phase() == MatchPhase::InGame) {
@@ -125,6 +139,8 @@ void TeamSession::step(float deltaSeconds) {
       }
     } else if (event->type == NetworkEventType::Connected) {
       transportConnected_ = true;
+      network_->sendToServer(NetworkProtocol::encodeJoin(joinProfile_));
+      network_->flush();
     } else if (event->type == NetworkEventType::Disconnected) {
       stop();
       throw std::runtime_error("Disconnected from the team host");
@@ -144,7 +160,11 @@ void TeamSession::step(float deltaSeconds) {
       match_->updateBots(dt, visibilityResolver_);
       match_->step(dt);
     }
-    publish();
+    snapshotElapsed_ += dt;
+    if (snapshotElapsed_ >= 1.0f / 30.0f) {
+      publish();
+      snapshotElapsed_ = 0;
+    }
   }
 }
 
@@ -171,6 +191,7 @@ TeamSnapshot TeamSession::hostSnapshot(std::size_t localSlot) const {
                    static_cast<std::uint8_t>(match_->score(1))};
   result.grenades = grenades_;
   for (std::size_t i = 0; i < TeamLobby::kSlotCount; ++i) {
+    result.tags[i] = match_->lobby().slots()[i].tag;
     result.controllers[i] = match_->lobby().slots()[i].controller;
     result.respawnRemaining[i] = match_->respawnRemaining(i);
     if (const auto* player = match_->player(i)) {
@@ -186,13 +207,16 @@ TeamSnapshot TeamSession::hostSnapshot(std::size_t localSlot) const {
 }
 
 TeamSnapshot TeamSession::snapshot() const {
-  return isHost() ? hostSnapshot(0) : snapshot_;
+  return isHost() ? hostSnapshot(hostSlot_) : snapshot_;
 }
 
 void TeamSession::publish() {
   requireHost();
+  if (!network_ || slots_.empty()) return;
+  auto packet = NetworkProtocol::encodeTeamSnapshot(hostSnapshot(hostSlot_));
   for (const auto& [id, slot] : slots_) {
-    network_->sendToPeer(id, NetworkProtocol::encodeTeamSnapshot(hostSnapshot(slot)), false);
+    packet[8] = static_cast<std::uint8_t>(slot);
+    network_->sendToPeer(id, packet, false);
   }
   network_->flush();
 }

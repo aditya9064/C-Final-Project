@@ -18,8 +18,12 @@ class FireteamTeamSession : public godot::Node3D {
  public:
   void _ready() override;
   void _physics_process(double delta) override;
-  bool host_game(int port);
-  bool join_game(const godot::String& address, int port);
+  bool host_game(int port, int team = 1, godot::String tag = {}, bool dedicated = false);
+  bool join_game(const godot::String& address, int port, int team = 1, godot::String tag = {});
+  int admit_guest(int id, int team, godot::String tag);
+  void leave_guest(int id);
+  bool guest_input(int id, double x, double z, double yaw, double pitch, bool fire,
+                   bool reload, bool grenade, bool crouch, bool jump, bool sprint);
   bool start_match();
   bool restart_match();
   void stop_game();

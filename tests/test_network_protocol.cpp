@@ -16,7 +16,7 @@ using fireteam::SlotController;
 using fireteam::TeamSnapshot;
 using fireteam::Vector3;
 
-TEST_CASE("Team snapshots round-trip six players, timers and assigned slot") {
+TEST_CASE("Team snapshots round-trip twenty players, timers and assigned slot") {
   TeamSnapshot snapshot;
   snapshot.phase = MatchPhase::InGame;
   snapshot.localSlot = 1;
@@ -26,6 +26,7 @@ TEST_CASE("Team snapshots round-trip six players, timers and assigned slot") {
     snapshot.players[i] = PlayerSnapshot{static_cast<std::uint32_t>(i + 1),
         Vector3{static_cast<float>(i), 0, 0}, 0, 0, 100, 100, 30, 30, false, 0, 100, 100};
   }
+  snapshot.tags[1] = "BEACON";
   snapshot.players[4].health = 0;
   snapshot.players[1].crouching = true;
   snapshot.players[1].damageDealt = 125;
@@ -37,6 +38,8 @@ TEST_CASE("Team snapshots round-trip six players, timers and assigned slot") {
   CHECK(decoded.localSlot == 1);
   CHECK(decoded.scores == snapshot.scores);
   CHECK(decoded.controllers == snapshot.controllers);
+  CHECK(decoded.tags == snapshot.tags);
+  CHECK(decoded.players[19].playerId == 20);
   CHECK(decoded.respawnRemaining[4] == doctest::Approx(3.5f));
   CHECK(decoded.players[5].playerId == 6);
   CHECK(decoded.players[1].crouching);
@@ -49,13 +52,13 @@ TEST_CASE("Team snapshots round-trip six players, timers and assigned slot") {
   corrupt[8] = 4;
   CHECK_THROWS_AS(NetworkProtocol::decodeTeamSnapshot(corrupt), std::invalid_argument);
   corrupt = packet;
-  corrupt[15] = static_cast<std::uint8_t>(SlotController::Human);
+  corrupt[15] = 255;
   CHECK_THROWS_AS(NetworkProtocol::decodeTeamSnapshot(corrupt), std::invalid_argument);
   corrupt = packet;
-  corrupt[9] = 30;
+  corrupt[9] = 75;
   CHECK_THROWS_AS(NetworkProtocol::decodeTeamSnapshot(corrupt), std::invalid_argument);
   corrupt = packet;
-  corrupt[44 + NetworkProtocol::kGameSnapshotPacketSize + 8] =
+  corrupt[NetworkProtocol::kTeamSlices + NetworkProtocol::kGameSnapshotPacketSize + 8] =
       static_cast<std::uint8_t>(MatchPhase::Lobby);
   CHECK_THROWS_AS(NetworkProtocol::decodeTeamSnapshot(corrupt), std::invalid_argument);
   CHECK_THROWS_AS(NetworkProtocol::decodeTeamSnapshot(
@@ -69,7 +72,7 @@ TEST_CASE("Team lobby snapshot contains no live players") {
   const auto decoded = NetworkProtocol::decodeTeamSnapshot(
       NetworkProtocol::encodeTeamSnapshot(snapshot));
   CHECK(decoded.phase == MatchPhase::Lobby);
-  snapshot.controllers[3] = SlotController::Bot;
+  snapshot.players[3].playerId = 4;
   CHECK_THROWS_AS(NetworkProtocol::encodeTeamSnapshot(snapshot), std::invalid_argument);
 }
 

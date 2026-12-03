@@ -11,7 +11,7 @@ class VisualSession extends Node3D:
 	}
 
 	func _init() -> void:
-		for index in range(6):
+		for index in range(20):
 			state.players.append({"id": index + 1, "controller": 1 if index == 0 else 2})
 			state.grenades.append({"active": false, "position": Vector3.ZERO})
 
@@ -59,22 +59,19 @@ func _run() -> void:
 	root.add_child(host)
 	var port: int = host.listener.get_local_port()
 	var clients: Array = []
-	for index in range(3):
+	for index in range(20):
 		var client = load("res://scripts/web_team_session.gd").new()
 		root.add_child(client)
-		client.session_error.connect(func(message):
-			if message != "The host left":
-				_check(false, "Client error: " + message)
-		)
-		_check(client.join_game("127.0.0.1", port), "Could not open WebSocket")
+		client.session_error.connect(func(message): _check(false, "Client error: " + message))
+		_check(client.join_game("127.0.0.1", port, 1 if index < 10 else 2, "TEST-%d" % index), "Could not open WebSocket")
 		clients.append(client)
 		for frame in range(360):
 			if client.get_state().local_player_id == index + 1:
 				break
 			await physics_frame
 		_check(client.get_state().local_player_id == index + 1, "Wrong browser player slot")
-	_check(clients[0].get_state().host and not clients[1].get_state().host,
-		"Only the first browser player should control the match")
+	_check(not clients[0].get_state().host and not clients[1].get_state().host,
+		"The dedicated server owns the match")
 	var extra = load("res://scripts/web_team_session.gd").new()
 	root.add_child(extra)
 	var full := {"message": ""}
@@ -84,9 +81,8 @@ func _run() -> void:
 		if not full.message.is_empty():
 			break
 		await physics_frame
-	_check(not full.message.is_empty() and not extra.active, "Fourth browser was not rejected")
+	_check(not full.message.is_empty() and not extra.active, "Twenty-first browser was not rejected")
 	extra.queue_free()
-	_check(clients[0].start_match(), "Host could not request start")
 	for frame in range(360):
 		if clients.all(func(client): return client.get_state().phase == 1):
 			break
@@ -99,13 +95,15 @@ func _run() -> void:
 	root.add_child(teammate_combat)
 	teammate_combat.setup(clients[1])
 	var updates := 0
-	var last_state: Dictionary = clients[0].get_state()
+	var last_state: Vector3 = clients[0].get_state().players[19].position
+	clients[19].set_input(0, 1, 0, 0, false, false, false, false, false)
 	for frame in range(24):
 		await physics_frame
-		if not is_same(last_state, clients[0].get_state()):
+		clients[19].set_input(0, 1, 0, 0, false, false, false, false, false)
+		if last_state != clients[0].get_state().players[19].position:
 			updates += 1
-			last_state = clients[0].get_state()
-	_check(updates >= 6, "Browser should receive frequent match updates, got %d" % updates)
+			last_state = clients[0].get_state().players[19].position
+	_check(updates >= 5, "Browser should receive frequent match updates, got %d" % updates)
 	_check(clients[1].set_input(0, 0, 0, 0, true, false, true, false, false),
 		"Could not request a shot and grenade")
 	var observed_shot := false
@@ -128,8 +126,8 @@ func _run() -> void:
 		teammate_explosion = teammate_explosion or teammate_combat.find_child("GrenadeExplosion", false, false) != null
 		if observed_explosion and teammate_explosion:
 			break
-	_check(observed_visual, "Browser room owner must see replicated grenades")
-	_check(observed_explosion, "Browser room owner must see the grenade detonate")
+	_check(observed_visual, "First browser player must see replicated grenades")
+	_check(observed_explosion, "First browser player must see the grenade detonate")
 	_check(teammate_explosion, "Browser teammate must see the grenade detonate")
 	var initial: Vector3 = clients[1].get_state().players[1].position
 	for frame in range(80):
@@ -153,10 +151,7 @@ func _run() -> void:
 	_check(clients[0].get_state().players[2].controller == 2, "Disconnected player did not become a bot")
 	var late = load("res://scripts/web_team_session.gd").new()
 	root.add_child(late)
-	late.session_error.connect(func(message):
-		if message != "The host left":
-			_check(false, "Late client error: " + message)
-	)
+	late.session_error.connect(func(message): _check(false, "Late client error: " + message))
 	_check(late.join_game("127.0.0.1", port), "Late player could not connect")
 	for frame in range(360):
 		if late.get_state().local_player_id == 3 and late.get_state().phase == 1:
@@ -166,10 +161,10 @@ func _run() -> void:
 		"Late player did not replace the allied bot")
 	clients[0].stop_game()
 	for frame in range(240):
-		if not clients[1].active:
+		if clients[1].get_state().players[0].controller == 2:
 			break
 		await physics_frame
-	_check(not clients[1].active, "Remaining client was not disconnected when the host left")
+	_check(clients[1].active and clients[1].get_state().players[0].controller == 2, "The match must continue after the first player leaves")
 	late.queue_free()
 	for client in clients:
 		client.queue_free()

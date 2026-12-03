@@ -20,7 +20,7 @@ struct NetworkManager::Runtime {
 namespace {
 
 ENetPacket* makePacket(std::span<const std::uint8_t> payload, bool reliable) {
-  const enet_uint32 flags = reliable ? ENET_PACKET_FLAG_RELIABLE : 0;
+  const enet_uint32 flags = reliable ? ENET_PACKET_FLAG_RELIABLE : ENET_PACKET_FLAG_UNRELIABLE_FRAGMENT;
   ENetPacket* packet = enet_packet_create(payload.data(), payload.size(), flags);
   if (!packet) {
     throw std::runtime_error("Failed to create ENet packet");

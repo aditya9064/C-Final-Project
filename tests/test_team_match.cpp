@@ -68,11 +68,15 @@ TEST_CASE("Team damage credit counts actual enemy damage and follows ownership")
   match.start(10);
   match.applyDamage(1, 2, 100);
   CHECK(match.damageDealt(1) == 0);
-  match.applyDamage(1, 3, 125);
-  match.applyDamage(0, 3, 500);
+  match.applyDamage(1, 10, 125);
+  match.applyDamage(0, 10, 500);
   CHECK(match.damageDealt(1) == 125);
   CHECK(match.damageDealt(0) == 75);
-  match.applyBlast(1, {0, 0, 0, 100, 30, 50});
+  std::array<int, fireteam::TeamLobby::kSlotCount> damage{};
+  damage[10] = 100;
+  damage[11] = 30;
+  damage[12] = 50;
+  match.applyBlast(1, damage);
   CHECK(match.damageDealt(1) == 205);
   match.step(10.0f);
   CHECK(match.damageDealt(1) == 205);
@@ -80,11 +84,11 @@ TEST_CASE("Team damage credit counts actual enemy damage and follows ownership")
   CHECK(match.damageDealt(1) == 0);
 }
 
-TEST_CASE("Team match starts with three players on each team") {
+TEST_CASE("Team match starts with ten players on each team") {
   TeamMatch match{10};
   CHECK(match.join(11) == 1);
   match.start(10);
-  for (std::size_t i = 0; i < 6; ++i) {
+  for (std::size_t i = 0; i < fireteam::TeamLobby::kSlotCount; ++i) {
     REQUIRE(match.player(i) != nullptr);
     CHECK(match.player(i)->health() == 100);
     CHECK(match.player(i)->shield() == 100);
@@ -99,25 +103,25 @@ TEST_CASE("Team damage ignores allies and respawns with full health and shield")
   match.applyDamage(0, 1, 200);
   CHECK(match.player(1)->health() == 100);
   CHECK(match.player(1)->shield() == 100);
-  match.applyDamage(0, 3, 125);
-  CHECK(match.player(3)->shield() == 0);
-  CHECK(match.player(3)->health() == 75);
-  match.applyDamage(0, 3, 75);
+  match.applyDamage(0, 10, 125);
+  CHECK(match.player(10)->shield() == 0);
+  CHECK(match.player(10)->health() == 75);
+  match.applyDamage(0, 10, 75);
   CHECK(match.score(0) == 1);
-  CHECK(match.respawnRemaining(3) == doctest::Approx(4.0f));
-  match.applyDamage(0, 3, 200);
+  CHECK(match.respawnRemaining(10) == doctest::Approx(4.0f));
+  match.applyDamage(0, 10, 200);
   CHECK(match.score(0) == 1);
   match.step(3.9f);
-  CHECK_FALSE(match.player(3)->isAlive());
+  CHECK_FALSE(match.player(10)->isAlive());
   match.step(0.11f);
-  CHECK(match.player(3)->health() == 100);
-  CHECK(match.player(3)->shield() == 100);
+  CHECK(match.player(10)->health() == 100);
+  CHECK(match.player(10)->shield() == 100);
 }
 
 TEST_CASE("Late joining replaces a bot without resetting the player") {
   TeamMatch match{10};
   match.start(10);
-  match.applyDamage(3, 1, 30);
+  match.applyDamage(10, 1, 30);
   CHECK(match.join(11) == 1);
   CHECK(match.player(1)->shield() == 70);
   match.leave(11);
@@ -125,21 +129,29 @@ TEST_CASE("Late joining replaces a bot without resetting the player") {
   CHECK(match.player(1)->shield() == 70);
 }
 
-TEST_CASE("Team match ends on the thirtieth elimination") {
+TEST_CASE("Team match ends on the winning elimination") {
   TeamMatch match{10};
+  const auto visitorSlot = match.join(11, {2, "ORBIT"});
   match.start(10);
   for (int i = 0; i < TeamMatch::kWinningScore; ++i) {
-    match.applyDamage(0, 3, 200);
+    match.applyDamage(0, 10, 200);
     if (i + 1 < TeamMatch::kWinningScore) {
       match.step(10.0f);
     }
   }
-  CHECK(match.score(0) == 30);
+  CHECK(match.score(0) == TeamMatch::kWinningScore);
   CHECK(match.winner() == 0);
   CHECK(match.lobby().phase() == MatchPhase::MatchOver);
   match.step(10.0f);
-  CHECK_FALSE(match.player(3)->isAlive());
-  CHECK_THROWS_AS(match.applyDamage(0, 3, 1), std::logic_error);
+  CHECK_FALSE(match.player(10)->isAlive());
+  CHECK_THROWS_AS(match.applyDamage(0, 10, 1), std::logic_error);
+  CHECK_THROWS_AS(match.restart(11), std::invalid_argument);
+  CHECK(match.lobby().phase() == MatchPhase::MatchOver);
+  match.restart(10);
+  CHECK(match.score(0) == 0);
+  CHECK(match.lobby().slots()[visitorSlot].tag == "ORBIT");
+  CHECK(match.lobby().slots()[visitorSlot].peerId == 11);
+  CHECK(match.player(visitorSlot)->health() == 100);
 }
 
 TEST_CASE("Team controls follow assigned ownership and expire") {
@@ -224,7 +236,7 @@ TEST_CASE("Dead players do not carry inputs through respawn") {
   input.moveZ = 1.0f;
   input.firePressed = true;
   match.submitHumanInput(10, input);
-  match.applyDamage(3, 0, 200);
+  match.applyDamage(10, 0, 200);
   match.submitHumanInput(10, input);
   match.step(10.0f);
   const auto spawnPosition = match.player(0)->position();
@@ -237,9 +249,9 @@ TEST_CASE("Team bots independently patrol and engage only opponents") {
   TeamMatch match{10};
   match.start(10);
   const auto alliedStart = match.player(1)->position();
-  const auto enemyStart = match.player(3)->position();
+  const auto enemyStart = match.player(10)->position();
   auto unseen = [](std::size_t bot, std::size_t target) {
-    CHECK((bot < 3) != (target < 3));
+    CHECK((bot < fireteam::TeamLobby::kTeamSize) != (target < fireteam::TeamLobby::kTeamSize));
     return false;
   };
   for (int i = 0; i < 10; ++i) {
@@ -248,24 +260,24 @@ TEST_CASE("Team bots independently patrol and engage only opponents") {
   }
 
   CHECK(match.player(1)->position().x > alliedStart.x);
-  CHECK(match.player(3)->position().x < enemyStart.x);
+  CHECK(match.player(10)->position().x < enemyStart.x);
   CHECK(match.player(1)->weapon().shotsFired() == 0);
-  CHECK(match.player(3)->weapon().shotsFired() == 0);
+  CHECK(match.player(10)->weapon().shotsFired() == 0);
 
   // Bring both teams into visible rifle range after the patrol assertions.
   match.setCollisionResolver([](std::size_t slot, Vector3) {
-    return Vector3{slot < 3 ? -12.0f : 12.0f, 0, static_cast<float>(slot % 3)};
+    return Vector3{slot < fireteam::TeamLobby::kTeamSize ? -12.0f : 12.0f, 0, static_cast<float>(slot % 3)};
   });
   match.step(0.01f);
   auto seen = [](std::size_t bot, std::size_t target) {
-    CHECK((bot < 3) != (target < 3));
+    CHECK((bot < fireteam::TeamLobby::kTeamSize) != (target < fireteam::TeamLobby::kTeamSize));
     return true;
   };
   for (int i = 0; i < 9; ++i) {
     match.updateBots(0.1f, seen);
     match.step(0.1f);
   }
-  for (std::size_t i = 1; i < 6; ++i) {
+  for (std::size_t i = 1; i < fireteam::TeamLobby::kSlotCount; ++i) {
     CHECK(match.player(i)->weapon().shotsFired() == 1);
   }
   CHECK(match.player(0)->weapon().shotsFired() == 0);
@@ -276,15 +288,15 @@ TEST_CASE("Allied and opposing bots request rifles and grenades in range") {
   TeamMatch match{10};
   match.start(10);
   match.setCollisionResolver([](std::size_t slot, Vector3) {
-    return Vector3{slot < 3 ? 0.0f : 15.0f, 0, static_cast<float>(slot % 3)};
+    return Vector3{slot < fireteam::TeamLobby::kTeamSize ? 0.0f : 15.0f, 0, static_cast<float>(slot % 3)};
   });
   int shots[2]{};
   int grenades[2]{};
   match.setFireHandler([&](std::size_t slot, float, float, int, float) {
-    ++shots[slot / 3];
+    ++shots[slot / fireteam::TeamLobby::kTeamSize];
   });
   match.setGrenadeHandler([&](std::size_t slot, float, float) {
-    ++grenades[slot / 3];
+    ++grenades[slot / fireteam::TeamLobby::kTeamSize];
   });
   for (int i = 0; i < 170; ++i) {
     match.updateBots(0.1f, [](std::size_t, std::size_t) { return true; });
@@ -299,13 +311,16 @@ TEST_CASE("Allied and opposing bots request rifles and grenades in range") {
 TEST_CASE("Team blast affects opponents even if its thrower has died") {
   TeamMatch match{10};
   match.start(10);
-  match.applyDamage(3, 0, 200);
-  match.applyBlast(0, {200, 200, 200, 200, 100, 0});
+  match.applyDamage(10, 0, 200);
+  std::array<int, fireteam::TeamLobby::kSlotCount> damage{};
+  damage[0] = damage[1] = damage[2] = damage[10] = 200;
+  damage[11] = 100;
+  match.applyBlast(0, damage);
   CHECK(match.score(0) == 1);
   CHECK(match.player(1)->health() == 100);
   CHECK(match.player(1)->shield() == 100);
-  CHECK_FALSE(match.player(3)->isAlive());
-  CHECK(match.player(4)->shield() == 0);
-  CHECK(match.player(4)->health() == 100);
+  CHECK_FALSE(match.player(10)->isAlive());
+  CHECK(match.player(11)->shield() == 0);
+  CHECK(match.player(11)->health() == 100);
   CHECK_THROWS_AS(match.applyBlast(0, {0, 0, 0, -1, 0, 0}), std::invalid_argument);
 }

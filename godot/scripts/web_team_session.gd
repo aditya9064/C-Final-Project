@@ -1,10 +1,14 @@
 extends Node3D
 
+const Roster := preload("res://scripts/team_roster.gd")
+
 signal session_error(message: String)
 signal shot_fired(player_id: int, yaw: float, pitch: float, damage: int, shot_range: float)
 signal grenade_thrown(player_id: int, yaw: float, pitch: float)
 
 var socket := WebSocketPeer.new()
+var hello := {}
+var seat := 0
 var active := false
 var state: Dictionary
 
@@ -12,7 +16,7 @@ var state: Dictionary
 func _ready() -> void:
 	var players := []
 	var grenades := []
-	for index in range(6):
+	for index in range(Roster.TOTAL):
 		var body := CharacterBody3D.new()
 		body.name = "TeamPlayer%d" % (index + 1)
 		body.collision_layer = 0
@@ -20,7 +24,7 @@ func _ready() -> void:
 		body.hide()
 		add_child(body)
 		players.append({
-			"id": 0, "position": Vector3.ZERO, "yaw": 0.0, "pitch": 0.0,
+			"tag":"", "id": 0, "position": Vector3.ZERO, "yaw": 0.0, "pitch": 0.0,
 			"health": 0, "max_health": 100, "shield": 0, "max_shield": 100,
 			"ammo": 0, "max_ammo": 30, "reloading": false, "shots_fired": 0,
 			"crouching": false, "damage_dealt": 0, "controller": 0, "respawn_remaining": 0.0,
@@ -33,7 +37,30 @@ func _ready() -> void:
 	}
 
 
-func join_game(address: String, port: int) -> bool:
+# Request pointer lock from the browser's trusted click. The same gesture can
+# serve Join or Resume, and a click in the arena retries a denied request.
+func set_mouse_capture(capture: bool) -> void:
+	if capture:
+		JavaScriptBridge.eval("""
+			window.fireteamWantsMouse = true;
+			if (!window.fireteamLockOnClick) {
+				window.fireteamLockOnClick = () => {
+					const canvas = document.getElementById('canvas');
+					if (window.fireteamWantsMouse && canvas && !document.pointerLockElement) {
+						canvas.focus();
+						canvas.requestPointerLock()?.catch(() => {});
+					}
+				};
+				document.addEventListener('click', window.fireteamLockOnClick);
+			}
+		""", true)
+	else:
+		JavaScriptBridge.eval("""
+			window.fireteamWantsMouse = false;
+			if (document.pointerLockElement) document.exitPointerLock();
+		""", true)
+
+func join_game(address: String, port: int, team := 0, tag := "") -> bool:
 	var url := "ws://%s:%d" % [address, port]
 	if OS.has_feature("web"):
 		url = JavaScriptBridge.eval("(location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/game'")
@@ -43,6 +70,8 @@ func join_game(address: String, port: int) -> bool:
 	if error != OK:
 		session_error.emit("Could not connect to the game: %s" % error_string(error))
 		return false
+	hello = {"type":"join", "team":team, "tag":tag}
+	seat = 0
 	active = true
 	state.active = true
 	return true
@@ -55,15 +84,8 @@ func stop_game() -> void:
 	state.active = false
 	state.connected = false
 	state.local_player_id = 0
+	state.phase = 0
 	_sync_bodies()
-
-
-func start_match() -> bool:
-	return _send({"type": "start"})
-
-
-func restart_match() -> bool:
-	return _send({"type": "rematch"})
 
 
 func set_input(x: float, z: float, yaw: float, pitch: float, fire: bool,
@@ -95,62 +117,62 @@ func _physics_process(_delta: float) -> void:
 		stop_game()
 		session_error.emit("Disconnected from the match." if reason.is_empty() else reason)
 		return
+	if socket.get_ready_state() == WebSocketPeer.STATE_OPEN and not hello.is_empty():
+		_send(hello)
+		hello = {}
+	var newest = null
 	while socket.get_available_packet_count() > 0:
 		var packet := socket.get_packet()
 		if not socket.was_string_packet() or packet.size() > 65535:
-			_fail("Received an invalid match update.")
+			_fail("Invalid match update")
 			return
-		var message = JSON.parse_string(packet.get_string_from_utf8())
-		if not message is Dictionary or not message.get("type") is String:
-			_fail("Received an invalid match update.")
+		var msg = JSON.parse_string(packet.get_string_from_utf8())
+		if not msg is Dictionary:
+			_fail("Invalid match update")
 			return
-		if message.type == "error":
-			_fail(str(message.get("message", "The server rejected the connection.")))
+		match msg.get("type"):
+			"seat":
+				seat = int(msg.id)
+			"roster":
+				if msg.slots.size() != Roster.TOTAL:
+					_fail("Invalid roster size")
+					return
+				for i in Roster.TOTAL:
+					state.players[i].controller = int(msg.slots[i][0])
+					state.players[i].tag = str(msg.slots[i][1])
+			"frame":
+				newest = msg
+	if newest != null and seat in range(1, Roster.TOTAL + 1):
+		if newest.players.size() != Roster.TOTAL:
+			_fail("Invalid player count")
 			return
-		if message.type != "state" or not _read_state(message.get("state")):
-			_fail("Received an invalid match state.")
-			return
+		for i in Roster.TOTAL:
+			var v: Array = newest.players[i]
+			var p: Dictionary = state.players[i]
+			p.id = i + 1
+			p.position = Vector3(v[0],v[1],v[2]) * 0.01
+			p.yaw = v[3] * 0.001
+			p.pitch = v[4] * 0.001
+			p.health = int(v[5])
+			p.shield = int(v[6])
+			p.ammo = int(v[7])
+			p.crouching = bool(int(v[8]) & 1)
+			p.reloading = bool(int(v[8]) & 2)
+			p.shots_fired = int(v[9])
+			p.damage_dealt = int(v[10])
+			p.respawn_remaining = v[11] * 0.1
+			state.grenades[i].active = false
+		for g in newest.grenades:
+			state.grenades[int(g[0])] = {"active":true, "position":Vector3(g[1],g[2],g[3])*0.01}
+		state.phase = int(newest.phase)
+		state.scores = [int(newest.scores[0]), int(newest.scores[1])]
+		state.winner_id = int(newest.winner)
+		state.local_player_id = seat
+		state.connected = true
 		_sync_bodies()
 
-
-func _read_state(next) -> bool:
-	if not next is Dictionary or not next.get("players") is Array \
-			or not next.get("grenades") is Array \
-			or next.players.size() != 6 or next.grenades.size() != 6:
-		return false
-	for key in ["local_player_id", "port", "phase", "winner_id"]:
-		if not (next.get(key) is float or next.get(key) is int):
-			return false
-		next[key] = int(next[key])
-	if not next.get("scores") is Array or next.scores.size() != 2:
-		return false
-	for index in range(2):
-		if not (next.scores[index] is float or next.scores[index] is int):
-			return false
-		next.scores[index] = int(next.scores[index])
-	for player in next.players:
-		if not player is Dictionary:
-			return false
-		for key in ["id", "health", "max_health", "shield", "max_shield", "ammo",
-				"max_ammo", "shots_fired", "damage_dealt", "controller"]:
-			if not (player.get(key) is float or player.get(key) is int):
-				return false
-			player[key] = int(player[key])
-	for entry in next.players + next.grenades:
-		if not entry is Dictionary or not entry.get("position") is Array or entry.position.size() != 3:
-			return false
-		for coordinate in entry.position:
-			if not (coordinate is float or coordinate is int) or not is_finite(float(coordinate)):
-				return false
-		entry.position = Vector3(entry.position[0], entry.position[1], entry.position[2])
-	next.active = true
-	next.connected = true
-	state = next
-	return true
-
-
 func _sync_bodies() -> void:
-	for index in range(6):
+	for index in range(Roster.TOTAL):
 		var body := get_node("TeamPlayer%d" % (index + 1)) as Node3D
 		var player: Dictionary = state.players[index]
 		body.position = player.position

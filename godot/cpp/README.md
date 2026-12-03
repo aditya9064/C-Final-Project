@@ -30,11 +30,11 @@ For core-only builds use `-DFIRETEAM_BUILD_GODOT=OFF`.
 
 ## Controls and scope
 
-The default menu opens Strike Yard. Deploy plays 3v3 with bots. Play over LAN
+The default menu opens Strike Yard. Deploy plays 10v10 with bots. Play over LAN
 opens the host and join controls. The host starts the match, and late friends
-replace allied bots. Switch to Courtyard duel for two-player or solo
+take bot slots on either team. Switch to Courtyard duel for two-player or solo
 elimination. Command-line host/join selects the duel by default. Add `--team`
-to host or join Strike Yard. At 30 team eliminations the host can start a
+to host or join Strike Yard. At 75 team eliminations the host can start a
 rematch. After four seconds, team players respawn with 100 health and 100 shield.
 Move with WASD, sprint forward with Shift, and look around with the mouse.
 Esc opens the menu. During a match, clicking outside it returns to play.
@@ -111,15 +111,7 @@ the throw trajectory. Grenades have a simple sphere visual and a brief
 cosmetic explosion. Remote clients place that effect at the last replicated
 grenade position, so its placement may differ slightly from the host's.
 
-`TeamSession` uses server-assigned peer IDs, validates six-player snapshots,
-and keeps movement, bots, scoring, and damage authoritative on the LAN host.
-The experimental browser client uses WebSockets to a local gateway and does not
-load the native extension. A headless Godot host still runs this C++ extension;
-the gateway forwards browser inputs to it and sends snapshots approximately
-30 times per second. Browser movement remains server-authoritative without
-client-side prediction. ENet/UDP is
-used only inside the host process. See the [local browser instructions](../../README.md#local-browser-prototype).
-Public hosting and internet play remain unverified.
+`TeamSession` assigns each player a seat and validates 20-player snapshots. The native LAN host runs the simulation and exchanges packets through ENet. The browser gateway runs the same C++ simulation in a headless Godot process, admits guests directly and sends 20 updates per second over WebSockets. Browser clients render the snapshots and send controls to the host. See the [browser hosting instructions](../../README.md#browser-multiplayer).
 
 ## Teammate interfaces
 

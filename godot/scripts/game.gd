@@ -1,7 +1,10 @@
 extends Node3D
 
+const Roster := preload("res://scripts/team_roster.gd")
+
 @export var team_mode := false
 
+var dedicated := false
 var session
 var camera: Camera3D
 var player_visuals: Node3D
@@ -71,6 +74,14 @@ func _ready() -> void:
 	var combat = load("res://scripts/combat.gd").new()
 	add_child(combat)
 	combat.setup(session)
+	if dedicated:
+		set_process(false)
+		set_physics_process(false)
+		set_process_input(false)
+		$Arena.set_process(false)
+		$Arena.set_process_input(false)
+		$Arena.set_process_unhandled_input(false)
+		return
 	camera = Camera3D.new()
 	camera.near = 0.05
 	camera.fov = 75
@@ -88,7 +99,7 @@ func _ready() -> void:
 	$Arena.set_process(false)
 	$Arena.set_process_input(false)
 	$Arena.set_process_unhandled_input(false)
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_set_mouse_capture(false)
 	footstep = AudioStreamPlayer.new()
 	footstep.stream = preload("res://assets/audio/step.wav")
 	footstep.volume_db = -13
@@ -134,7 +145,7 @@ func _build_menu() -> void:
 	menu.leave.pressed.connect(func():
 		session.stop_game()
 		controls_active = false
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		_set_mouse_capture(false)
 		menu.show()
 	)
 	menu.mode.pressed.connect(func():
@@ -142,8 +153,17 @@ func _build_menu() -> void:
 		get_tree().change_scene_to_file("res://scenes/game.tscn" if team_mode else "res://scenes/team_game.tscn")
 	)
 
+func _profile_ready() -> bool:
+	if not team_mode or menu.save_profile():
+		return true
+	_on_error("Use letters, numbers, dashes or underscores for your tag.")
+	return false
+
 func _start_host() -> void:
-	if session.host_game(int(port.value)):
+	if not _profile_ready():
+		return
+	var hosted: bool = session.host_game(int(port.value), menu.selected_team, menu.tag.text) if team_mode else session.host_game(int(port.value))
+	if hosted:
 		last_error = ""
 		yaw = PI / 2
 		pitch = 0
@@ -152,7 +172,9 @@ func _start_host() -> void:
 func _start_solo() -> void:
 	var started: bool
 	if team_mode:
-		started = session.host_game(0)
+		if not _profile_ready():
+			return
+		started = session.host_game(0, menu.selected_team, menu.tag.text)
 		if started:
 			started = session.start_match()
 			if not started:
@@ -166,24 +188,39 @@ func _start_solo() -> void:
 		_capture()
 
 func _start_join() -> void:
-	if session.join_game(address.text, int(port.value)):
+	if not _profile_ready():
+		return
+	var joined: bool = session.join_game(address.text, int(port.value), menu.selected_team, menu.tag.text) if team_mode else session.join_game(address.text, int(port.value))
+	if joined:
 		last_error = ""
 		yaw = PI / 2 if team_mode else -PI / 2
 		pitch = 0
-		menu.show()
+		if web_mode:
+			_capture()
+		else:
+			menu.show()
 
 func _capture() -> void:
 	controls_active = true
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	_set_mouse_capture(true)
 	menu.hide()
 
+func _set_mouse_capture(capture: bool) -> void:
+	if OS.has_feature("web"):
+		session.set_mouse_capture(capture)
+	else:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if capture else Input.MOUSE_MODE_VISIBLE
+
 func _on_error(message: String) -> void:
+	if dedicated:
+		push_warning(message)
+		return
 	last_error = message
 	controls_active = false
 	aiming = false
 	status.text = message
 	menu.show()
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_set_mouse_capture(false)
 
 func _input(event: InputEvent) -> void:
 	if session == null:
@@ -196,7 +233,7 @@ func _input(event: InputEvent) -> void:
 		reload_pending = false
 		grenade_pending = false
 		jump_pending = false
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		_set_mouse_capture(false)
 		menu.show()
 	elif event is InputEventMouseMotion and controls_active:
 		var sensitivity := 0.0013 if aiming else 0.002
@@ -276,12 +313,15 @@ func _physics_process(delta: float) -> void:
 		trigger_held = false
 		fire_pending = false
 	var in_game: bool = state.active and state.phase == 1 and state.local_player_id > 0
-	if in_game and not was_in_game and not web_mode:
-		_capture()
+	if in_game and not was_in_game:
+		if team_mode:
+			yaw = PI / 2 if local_id <= Roster.SIDE else -PI / 2
+		if not web_mode:
+			_capture()
 	elif was_in_game and state.phase == 2:
 		controls_active = false
 		aiming = false
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		_set_mouse_capture(false)
 		menu.show()
 	was_in_game = in_game
 	player_visuals.update_view(state, delta)
@@ -306,7 +346,7 @@ func _physics_process(delta: float) -> void:
 			grenade_pending = false
 			jump_pending = false
 			menu.show()
-			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			_set_mouse_capture(false)
 		camera_body = null
 		sprinting = false
 		movement_amount = 0.0
@@ -329,7 +369,7 @@ func _physics_process(delta: float) -> void:
 			for player in state.players:
 				if player.controller == 1:
 					humans += 1
-			status.text = "Lobby: %d / 3 players. Host can start with bots." % humans
+			status.text = "%d players  ·  %d bots" % [humans, Roster.TOTAL - humans]
 	var move := Vector2.ZERO
 	if controls_active and state.phase == 1:
 		move.x = float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A))
@@ -379,7 +419,7 @@ func _update_weapon_animation(state: Dictionary) -> void:
 	visual_reloading = player.reloading
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT and session != null:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT and menu != null:
 		controls_active = false
 		aiming = false
 		trigger_held = false
@@ -388,4 +428,4 @@ func _notification(what: int) -> void:
 		grenade_pending = false
 		jump_pending = false
 		menu.show()
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		_set_mouse_capture(false)

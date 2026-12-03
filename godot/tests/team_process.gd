@@ -47,13 +47,13 @@ func _physics_process(_delta: float) -> bool:
 		if started and state.players[1].position.y > 0.1:
 			jump_observed = true
 		if not started and state.players[1].controller == 1:
-			if not session.start_match() or not session.damage_player(4, 3, 30):
+			if not session.start_match() or not session.damage_player(11, 3, 30):
 				quit(1)
 				return false
 			started = true
 			print("FIRETEAM_TEAM_MATCH_READY")
 		elif started and not scored and jump_observed and state.players[2].controller == 1 and state.players[1].position.z < -0.5 and state.players[1].crouching:
-			if not session.damage_player(2, 4, 25) or not session.damage_player(1, 4, 200):
+			if not session.damage_player(2, 11, 25) or not session.damage_player(1, 11, 200):
 				quit(1)
 				return false
 			scored = true
