@@ -1243,7 +1243,7 @@ func _apply_preset() -> void:
 			e.ssao_enabled = false
 			e.glow_enabled = false
 		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
-		get_viewport().mesh_lod_threshold = 2.5
+		get_viewport().mesh_lod_threshold = 5.0 if OS.has_feature("web") else 2.5
 		get_viewport().size_changed.connect(_size_game_render)
 		_size_game_render()
 		if OS.has_feature("web"):
@@ -1259,7 +1259,8 @@ func _apply_preset() -> void:
 func _size_game_render() -> void:
 	var viewport := get_viewport()
 	var pixels := viewport.get_visible_rect().size
-	viewport.scaling_3d_scale = clampf(900.0 / maxf(pixels.y, 1.0), 0.5, 1.0)
+	var target_height := 640.0 if OS.has_feature("web") else 900.0
+	viewport.scaling_3d_scale = clampf(target_height / maxf(pixels.y, 1.0), 0.25, 1.0)
 
 # =============================================================================
 # 13. Cameras, screenshot capture and benchmark

@@ -52,7 +52,8 @@ func reconcile(player: Dictionary, acknowledged: int) -> void:
 	body.position = player.position
 	vertical_speed = player.vertical_speed
 	grounded = player.grounded
-	set_stance(player.crouching)
+	if crouching != player.crouching:
+		set_stance(player.crouching)
 	predicted_ammo = player.ammo
 	reloading = player.reloading
 	for sample in history:

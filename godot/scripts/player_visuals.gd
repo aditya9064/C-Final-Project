@@ -56,6 +56,8 @@ var local_shot := AudioStreamPlayer.new()
 var remote_shots: Array[AudioStreamPlayer3D] = []
 var tracer_material := StandardMaterial3D.new()
 var flash_mesh := QuadMesh.new()
+var tracer_mesh := CylinderMesh.new()
+var impact_mesh := SphereMesh.new()
 
 
 func setup(session: Node3D, camera: Camera3D) -> bool:
@@ -65,6 +67,17 @@ func setup(session: Node3D, camera: Camera3D) -> bool:
 	var flash_material := ShaderMaterial.new()
 	flash_material.shader = preload("res://scripts/muzzle_flash.gdshader")
 	flash_mesh.material = flash_material
+	tracer_mesh.top_radius = 0.006
+	tracer_mesh.bottom_radius = 0.006
+	tracer_mesh.radial_segments = 5
+	tracer_mesh.rings = 0
+	tracer_mesh.height = 1.0
+	tracer_mesh.material = tracer_material
+	impact_mesh.radius = 0.05
+	impact_mesh.height = 0.1
+	impact_mesh.radial_segments = 6
+	impact_mesh.rings = 2
+	impact_mesh.material = tracer_material
 	tracer_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	tracer_material.albedo_color = Color(1.0, 0.82, 0.38)
 	local_shot.stream = RIFLE_SOUND
@@ -252,7 +265,7 @@ func _render_soldiers(delta: float) -> void:
 		var target := visual_targets[index]
 		if not distant_meshes.is_empty() and soldier.visible:
 			var squared_distance := view_camera.global_position.distance_squared_to(target)
-			var use_distance := squared_distance > (14.0 * 14.0 if using_distance[index] else 16.0 * 16.0)
+			var use_distance := squared_distance > (6.0 * 6.0 if using_distance[index] else 8.0 * 8.0)
 			if using_distance[index] != use_distance:
 				using_distance[index] = use_distance
 				for mesh in near_meshes[index]:
@@ -332,21 +345,15 @@ func _show_shot(index: int, player: Dictionary, local: bool) -> void:
 	if beam.length() < 0.01:
 		return
 	var axis := beam.normalized()
-	var mesh := CylinderMesh.new()
-	mesh.top_radius = 0.006
-	mesh.bottom_radius = 0.006
-	mesh.radial_segments = 5
-	mesh.rings = 0
-	mesh.height = minf(2.0, beam.length())
-	mesh.material = tracer_material
+	var streak_length := minf(2.0, beam.length())
 	var tracer := MeshInstance3D.new()
 	tracer.name = "ShotTracer"
-	tracer.mesh = mesh
+	tracer.mesh = tracer_mesh
 	tracer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(tracer)
-	var half_streak := axis * mesh.height * 0.5
+	var half_streak := axis * streak_length * 0.5
 	tracer.global_position = start + half_streak
-	tracer.global_basis = Basis(Quaternion(Vector3.UP, axis))
+	tracer.global_basis = Basis(Quaternion(Vector3.UP, axis)).scaled_local(Vector3(1, streak_length, 1))
 	var flash := MeshInstance3D.new()
 	flash.mesh = flash_mesh
 	flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -362,13 +369,7 @@ func _show_shot(index: int, player: Dictionary, local: bool) -> void:
 	flight.tween_callback(tracer.queue_free)
 	if hit.has("position") and hit.get("collider") is StaticBody3D:
 		var spark := MeshInstance3D.new()
-		var shape := SphereMesh.new()
-		shape.radius = 0.05
-		shape.height = 0.1
-		shape.radial_segments = 6
-		shape.rings = 2
-		spark.mesh = shape
-		spark.material_override = tracer_material
+		spark.mesh = impact_mesh
 		spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		tracer.add_child(spark)
 		spark.top_level = true
