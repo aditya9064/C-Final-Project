@@ -74,7 +74,10 @@ func _ready() -> void:
 	_forklift(Vector3(-26.8, 0, 12.7))
 	_yard_dressing()
 	_terminal_edges()
-	_batch_static_boxes()
+	if OS.has_feature("web"):
+		_batch_yard_geometry()
+	else:
+		_batch_static_boxes()
 	_sun = DirectionalLight3D.new()
 	add_child(_sun)
 	_sun.look_at_from_position(Vector3(47, 25, 39), Vector3.ZERO, Vector3.UP)
@@ -116,6 +119,37 @@ func _ready() -> void:
 		_sun.directional_shadow_split_1 = 0.38
 		_sun.directional_shadow_max_distance = 76
 	set_physics_process(false)
+
+# Bake fixed fittings, walls and rail equipment into one draw per material and zone.
+# Collision bodies stay in their original locations.
+func _batch_yard_geometry() -> void:
+	var groups := {}
+	var local := global_transform.affine_inverse()
+	_static_boxes.clear()
+	for item in find_children("*", "MeshInstance3D", true, false):
+		var visual := item as MeshInstance3D
+		var mesh := visual.mesh as PrimitiveMesh
+		if mesh == null or visual.get_child_count() > 0 or mesh.get_surface_count() != 1:
+			continue
+		var pose := local * visual.global_transform
+		var zone := Vector2i(floori(pose.origin.x / 36.0), floori(pose.origin.z / 36.0))
+		var material := visual.get_active_material(0)
+		# Transparent props retain individual draw order.
+		if material is BaseMaterial3D and material.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+			continue
+		var key := [material, zone, visual.cast_shadow]
+		if not groups.has(key):
+			var surface := SurfaceTool.new()
+			surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+			groups[key] = surface
+		groups[key].append_from(mesh, 0, pose)
+		visual.free()
+	for key in groups:
+		var visual := MeshInstance3D.new()
+		visual.mesh = groups[key].commit()
+		visual.material_override = key[0]
+		visual.cast_shadow = key[2]
+		add_child(visual)
 
 func _enclosure() -> void:
 	for side in [-1, 1]:

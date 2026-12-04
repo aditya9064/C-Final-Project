@@ -10,6 +10,7 @@ var history: Array = []
 var vertical_speed := 0.0
 var grounded := true
 var crouching := false
+var input_ack_ms := -1.0
 var last_fire := -1000
 var predicted_ammo := 0
 var was_alive := false
@@ -34,6 +35,7 @@ func detach() -> void:
 		body.remove_child(collider)
 	body = null
 	history.clear()
+	input_ack_ms = -1.0
 	was_alive = false
 	last_fire = -1000
 
@@ -43,7 +45,10 @@ func reconcile(player: Dictionary, acknowledged: int) -> void:
 		history.clear()
 		last_fire = -1000
 	while not history.is_empty() and history.front().seq <= acknowledged:
-		history.pop_front()
+		var sample: Dictionary = history.pop_front()
+		if sample.seq == acknowledged:
+			var elapsed := float(Time.get_ticks_msec() - int(sample.sent_ms))
+			input_ack_ms = elapsed if input_ack_ms < 0 else lerpf(input_ack_ms, elapsed, 0.2)
 	body.position = player.position
 	vertical_speed = player.vertical_speed
 	grounded = player.grounded
@@ -68,7 +73,7 @@ func apply(seq: int, input: Array, player: Dictionary) -> bool:
 	if shot:
 		last_fire = now
 		predicted_ammo -= 1
-	history.append({"seq":seq, "input":input, "shot":shot})
+	history.append({"seq":seq, "input":input, "shot":shot, "sent_ms":now})
 	move(input)
 	return shot
 

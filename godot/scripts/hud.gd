@@ -33,6 +33,7 @@ var last_life: Array = []
 var hit_cross: Control
 var health_tint: ColorRect
 var identity_label: Label
+var network_stats: Label
 var capture_hint: Label
 var browser_document: JavaScriptObject
 var roster_panel := PanelContainer.new()
@@ -190,6 +191,10 @@ func _build_matchbar(root: Control) -> void:
 			column.add_child(row)
 			roster_rows.append(row)
 	roster_panel.hide()
+	network_stats = _label("", 12, MatchStyle.PAPER)
+	network_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	network_stats.hide()
+	col.add_child(network_stats)
 	capture_hint = _label("Click the arena to enable mouse look", 13, MatchStyle.ACCENT)
 	capture_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(capture_hint)
@@ -323,6 +328,11 @@ func update_state(state: Dictionary, controls_active: bool) -> void:
 	capture_hint.visible = browser_document != null and controls_active and state.phase == 1 and browser_document.pointerLockElement == null
 	identity_label.visible = state.get("team_mode", false)
 	roster_panel.visible = identity_label.visible and Input.is_physical_key_pressed(KEY_TAB)
+	network_stats.visible = roster_panel.visible and state.get("predict_local", false)
+	if network_stats.visible:
+		var ack := float(state.get("input_ack_ms", -1))
+		var timing := "%d ms" % roundi(ack) if ack >= 0 else "waiting"
+		network_stats.text = "%d FPS    ·    Input acknowledgment %s" % [Engine.get_frames_per_second(), timing]
 	if state.get("team_mode", false):
 		var humans := 0
 		for i in state.players.size():

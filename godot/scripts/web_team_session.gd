@@ -7,6 +7,8 @@ signal session_error(message: String)
 signal shot_fired(player_id: int, yaw: float, pitch: float, damage: int, shot_range: float)
 signal grenade_thrown(player_id: int, yaw: float, pitch: float)
 
+var received_poses: Array = []
+
 var prediction := preload("res://scripts/first_person_prediction.gd").new()
 var bridge
 var sequence := 0
@@ -123,6 +125,7 @@ func _connect_lobby(address: String, port: int, request: Dictionary) -> bool:
 
 
 func stop_game() -> void:
+	received_poses.clear()
 	active = false
 	prediction.detach()
 	sequence = 0
@@ -164,6 +167,19 @@ func set_input(x: float, z: float, yaw: float, pitch: float, fire: bool,
 		local_shot.emit(pose)
 	return true
 
+
+# Play remote poses slightly behind receipt so irregular network deliveries still
+# produce movement on each render frame. The local player's prediction stays separate.
+func render_window(now: int) -> Dictionary:
+	if received_poses.is_empty():
+		return {}
+	var playhead := now - 120
+	while received_poses.size() > 2 and int(received_poses[1].time) <= playhead:
+		received_poses.pop_front()
+	var first: Dictionary = received_poses.front()
+	var second: Dictionary = received_poses[mini(1, received_poses.size() - 1)]
+	var interval := maxi(1, int(second.time) - int(first.time))
+	return {"first":first.players, "second":second.players, "blend":clampf(float(playhead - int(first.time)) / interval, 0, 1)}
 
 func get_state() -> Dictionary:
 	return state
@@ -238,6 +254,12 @@ func _physics_process(_delta: float) -> void:
 		if newest.players.size() != Roster.TOTAL:
 			_fail("Invalid player count")
 			return
+		if int(newest.phase) == 1:
+			received_poses.append({"time":Time.get_ticks_msec(), "players":newest.players})
+			if received_poses.size() > 12:
+				received_poses.pop_front()
+		else:
+			received_poses.clear()
 		for i in Roster.TOTAL:
 			var v: Array = newest.players[i]
 			var p: Dictionary = state.players[i]
@@ -267,6 +289,7 @@ func _physics_process(_delta: float) -> void:
 		if prediction.body == null:
 			prediction.attach(get_node("TeamPlayer%d" % seat))
 		prediction.reconcile(state.players[seat-1], int(newest.ack[seat-1]))
+		state.input_ack_ms = prediction.input_ack_ms
 		_sync_bodies()
 
 func _sync_bodies() -> void:

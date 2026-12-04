@@ -45,6 +45,10 @@ var soldier_scales: Array[Vector3] = []
 var visual_scale_targets: Array[Vector3] = []
 var viewmodel: Node3D
 var animation_player: AnimationPlayer
+var near_meshes: Array[Array] = []
+var distant_meshes: Array[Array] = []
+var using_distance: Array[bool] = []
+var network_poses: Node3D
 var view_camera: Camera3D
 var viewmodel_skeleton: Skeleton3D
 var muzzle_bone := -1
@@ -56,6 +60,8 @@ var flash_mesh := QuadMesh.new()
 
 func setup(session: Node3D, camera: Camera3D) -> bool:
 	view_camera = camera
+	if session.has_method("render_window"):
+		network_poses = session
 	var flash_material := ShaderMaterial.new()
 	flash_material.shader = preload("res://scripts/muzzle_flash.gdshader")
 	flash_mesh.material = flash_material
@@ -200,7 +206,7 @@ func _update_soldiers(state: Dictionary, delta: float) -> void:
 		var target: Vector3 = space.to_global(player.position)
 		var yaw: float = -player.yaw + space.global_rotation.y
 		visual_scale_targets[index] = soldier_scales[index] * Vector3(1.0, 1.1 / 1.8 if player.crouching else 1.0, 1.0)
-		if not visual_initialized[index] or visual_targets[index].distance_to(target) > TELEPORT_DISTANCE:
+		if not visual_initialized[index] or visual_targets[index].distance_to(target) > (8.0 if network_poses != null else TELEPORT_DISTANCE):
 			soldiers[index].global_position = target
 			soldiers[index].global_rotation.y = yaw
 			soldiers[index].scale = visual_scale_targets[index]
@@ -236,19 +242,41 @@ func _process(delta: float) -> void:
 
 func _render_soldiers(delta: float) -> void:
 	var weight := 1.0 - exp(-maxf(delta, 0.0) / VISUAL_SMOOTHING_SECONDS)
+	var window: Dictionary = network_poses.render_window(Time.get_ticks_msec()) if network_poses != null else {}
 	for index in range(soldiers.size()):
 		if not visual_initialized[index]:
 			continue
 		var soldier := soldiers[index]
 		var target := visual_targets[index]
+		if not distant_meshes.is_empty() and soldier.visible:
+			var squared_distance := view_camera.global_position.distance_squared_to(target)
+			var use_distance := squared_distance > (14.0 * 14.0 if using_distance[index] else 16.0 * 16.0)
+			if using_distance[index] != use_distance:
+				using_distance[index] = use_distance
+				for mesh in near_meshes[index]:
+					mesh.visible = not use_distance
+				for mesh in distant_meshes[index]:
+					mesh.visible = use_distance
+		var facing := visual_yaws[index]
 		var position := soldier.global_position.lerp(target, weight)
-		if position.distance_to(target) > MAX_VISUAL_OFFSET:
+		if not window.is_empty() and soldier.visible:
+			var a: Array = window.first[index]
+			var b: Array = window.second[index]
+			var from := Vector3(a[0], a[1], a[2]) * 0.01
+			var to := Vector3(b[0], b[1], b[2]) * 0.01
+			var parent_space := bodies[index].get_parent() as Node3D
+			var latest := parent_space.to_local(target)
+			if a[5] > 0 and b[5] > 0 and from.distance_to(to) < 8.0 and to.distance_to(latest) < 8.0:
+				target = parent_space.to_global(from.lerp(to, window.blend))
+				facing = parent_space.global_rotation.y - lerp_angle(a[3] * 0.001, b[3] * 0.001, window.blend)
+			position = soldier.global_position.move_toward(target, 11.0 * delta)
+		elif position.distance_to(target) > MAX_VISUAL_OFFSET:
 			position = target + (position - target).normalized() * MAX_VISUAL_OFFSET
 		var travel := position - soldier.global_position
 		if soldier.visible and delta > 0:
 			_update_stride(index, travel, delta)
 		soldier.global_position = position
-		soldier.global_rotation.y = lerp_angle(soldier.global_rotation.y, visual_yaws[index], weight)
+		soldier.global_rotation.y = lerp_angle(soldier.global_rotation.y, facing, weight)
 		var stance_weight := 1.0 - exp(-maxf(delta, 0.0) / STANCE_SMOOTHING_SECONDS)
 		soldier.scale = soldier.scale.lerp(visual_scale_targets[index], stance_weight)
 
@@ -451,6 +479,25 @@ func _make_soldier(path: String, weapon_path: String) -> Node3D:
 	attachment.name = "RifleAttachment"
 	attachment.bone_name = "hand_r"
 	skeletons[0].add_child(attachment)
+	if OS.has_feature("web"):
+		var near := []
+		var far := []
+		for part in [[model, path], [weapon, weapon_path]]:
+			var meshes: Array = part[0].find_children("*", "MeshInstance3D", true, false)
+			var reference := meshes[0] as MeshInstance3D
+			var proxy := MeshInstance3D.new()
+			var filename: String = part[1].get_file().get_basename()
+			proxy.mesh = load("res://assets/models/distance/%s.res" % filename)
+			proxy.skin = reference.skin
+			proxy.skeleton = reference.skeleton
+			proxy.transform = reference.transform
+			proxy.hide()
+			reference.get_parent().add_child(proxy)
+			near.append_array(meshes)
+			far.append(proxy)
+		near_meshes.append(near)
+		distant_meshes.append(far)
+		using_distance.append(false)
 	attachment.add_child(weapon)
 	weapon.basis = Basis(Vector3(0, 1, 0), Vector3(1, 0, 0), Vector3(0, 0, -1))
 	return pivot

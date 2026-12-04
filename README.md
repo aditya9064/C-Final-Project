@@ -263,7 +263,7 @@ raylib smoke test is preserved behind
 `-DFIRETEAM_BUILD_LEGACY_SMOKE=ON`; core-only tests can use
 `-DFIRETEAM_BUILD_GODOT=OFF`.
 
-In Strike Yard, choose Teal, Orange or Auto-assign and enter an optional tag of up to ten letters, numbers, dashes or underscores. The top HUD shows your team and tag, both scores and how many bots are playing. Hold **Tab** to view both rosters. The first team to reach 75 eliminations wins. Players respawn after four seconds with full health and shield.
+In Strike Yard, choose Teal, Orange or Auto-assign and enter an optional tag of up to ten letters, numbers, dashes or underscores. The top HUD shows your team and tag, both scores and how many bots are playing. Hold **Tab** to view both rosters. Browser players also see their FPS and the time between sending an input and receiving its acknowledgment. The first team to reach 75 eliminations wins. Players respawn after four seconds with full health and shield.
 
 The native **Deploy** button starts a round with 19 bots. **Play over LAN** opens the native host and join controls. Friends can join either team. Their seats return to bots when they leave.
 
@@ -294,7 +294,7 @@ Open `http://127.0.0.1:8080` and select **Create lobby**. To share a temporary H
 cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080
 ```
 
-The Node server serves the exported files and proxies same-origin `/game` WebSocket connections to the simulation. `PORT` sets the HTTP port. To change the match port, pass `-- --web-port=28782` to the Godot host and set `FIRETEAM_MATCH_PORT=28782` for Node. For a host playing on localhost, pass `--public-url=https://your-game-host` after Godot’s `--` so copied invites use the public address. Players can enter the browser lobby and copy an invite before the arena downloads. Each team shows who is loading and who is ready. The desktop arena download is about 177 MiB with gzip. During a round the browser responds locally to movement and firing. The host confirms hits, scores and positions, and sends 20 snapshots per second.
+The Node server serves the exported files and proxies same-origin `/game` WebSocket connections to the simulation. `PORT` sets the HTTP port. To change the match port, pass `-- --web-port=28782` to the Godot host and set `FIRETEAM_MATCH_PORT=28782` for Node. For a host playing on localhost, pass `--public-url=https://your-game-host` after Godot’s `--` so copied invites use the public address. Players can enter the browser lobby and copy an invite before the arena downloads. Each team shows who is loading and who is ready. If the admin starts while someone is loading, the lobby waits for all currently seated players and enters the round automatically. The desktop arena download is about 109 MiB with gzip. During a round the browser responds locally to movement and firing. The host confirms hits, scores and positions, and sends 20 snapshots per second.
 
 ## Project structure
 

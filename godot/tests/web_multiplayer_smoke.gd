@@ -140,6 +140,21 @@ func _run() -> void:
 	var teammate_combat = load("res://scripts/combat.gd").new()
 	root.add_child(teammate_combat)
 	teammate_combat.setup(clients[1])
+	# Two unevenly spaced arrivals must yield intermediate render poses without
+	# changing the confirmed position used for gameplay.
+	var observer = clients[0]
+	var received: Array = observer.received_poses
+	observer.received_poses = [
+		{"time":1000, "players":[[0,0,0]]},
+		{"time":1080, "players":[[40,0,0]]},
+		{"time":1160, "players":[[80,0,0]]}
+	]
+	var midpoint: Dictionary = observer.render_window(1160)
+	_check(is_equal_approx(midpoint.blend, 0.5) and midpoint.first[0][0] == 0 and midpoint.second[0][0] == 40,
+		"Remote render clock must interpolate between arrivals")
+	var stalled: Dictionary = observer.render_window(1600)
+	_check(stalled.blend == 1 and stalled.second[0][0] == 80, "Lost packets must hold the latest pose")
+	observer.received_poses = received
 	var delayed = clients[18]
 	var confirmed: Dictionary = delayed.state.players[18].duplicate()
 	var predicted_shots := []

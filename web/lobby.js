@@ -8,6 +8,7 @@ let socket,
   roster,
   arena,
   inRound = false;
+let startQueued = false;
 let pending = [],
   pendingFrame = null,
   engineReady = false;
@@ -20,14 +21,18 @@ function send(message) {
 
 function reset(message = "") {
   const old = socket;
+  startQueued = false;
   socket = null;
   if (old) old.close();
+  get("download").textContent = "";
+  get("retry").hidden = true;
   arena?.remove();
   arena = null;
   seat = roster = pendingFrame = null;
   pending = [];
   engineReady = inRound = false;
   document.body.classList.remove("playing");
+  get("start").disabled = false;
   entry.hidden = false;
   room.hidden = true;
   for (const button of entry.querySelectorAll("button"))
@@ -68,22 +73,31 @@ function renderRoster() {
     get(name + "Count").textContent =
       name.toUpperCase() + "   " + list.children.length + "/10";
   }
+  const admin = roster.admin === seat.id;
+  if (!admin || inRound) startQueued = false;
+  const waiting = humans - ready.size;
+  const start = get("start");
+  start.hidden = !admin || inRound;
+  start.textContent = startQueued ? "Cancel scheduled start" : "Start match";
   get("readiness").textContent =
     inRound && !engineReady
       ? "Match in progress. Loading your arena…"
-      : ready.size +
-        " of " +
-        humans +
-        " players loaded. " +
-        (roster.admin === seat.id
-          ? "Start when your group is ready."
-          : "Waiting for the admin to start.");
-  get("start").hidden = roster.admin !== seat.id || inRound;
+      : startQueued && waiting
+        ? `Starting when the remaining ${waiting} player${waiting === 1 ? "" : "s"} finish loading.`
+        : `${ready.size} of ${humans} players loaded. ${admin ? "Start when your group is ready." : "Waiting for the admin to start."}`;
+  if (startQueued && waiting === 0 && admin && !inRound) {
+    startQueued = false;
+    send({ type: "start" });
+    start.disabled = true;
+    get("readiness").textContent = "Starting match…";
+  }
 }
 
 window.fireteamBridge = {
   ready() {
     engineReady = true;
+    get("download").textContent = "";
+    get("retry").hidden = true;
     send({ type: "ready" });
     showArena();
   },
@@ -117,7 +131,16 @@ function receive(msg) {
     arena.addEventListener("load", () => {
       const status = arena?.contentDocument?.getElementById("status-notice");
       if (!status) return;
+      const progress = arena.contentDocument.getElementById("status-progress");
       const report = () => {
+        if (engineReady) return;
+        get("download").textContent =
+          progress?.hasAttribute("value") && progress.max > 0
+            ? "Arena download · " +
+              Math.min(100, Math.round((100 * progress.value) / progress.max)) +
+              "%"
+            : "Loading arena…";
+        get("retry").hidden = !status.textContent.trim();
         if (status.textContent.trim() && !engineReady)
           get("notice").textContent = status.textContent.trim();
       };
@@ -125,6 +148,8 @@ function receive(msg) {
         childList: true,
         subtree: true,
       });
+      if (progress)
+        new MutationObserver(report).observe(progress, { attributes: true });
       report();
     });
     document.body.prepend(arena);
@@ -203,7 +228,10 @@ code.addEventListener("keydown", (e) => {
     entry.requestSubmit(entry.querySelector('[value="join"]'));
   }
 });
-get("start").onclick = () => send({ type: "start" });
+get("start").onclick = () => {
+  startQueued = !startQueued;
+  renderRoster();
+};
 get("leave").onclick = () => reset();
 get("copy").onclick = async () => {
   const link = new URL("/", seat.origin || location.origin);
@@ -214,4 +242,8 @@ get("copy").onclick = async () => {
   } catch {
     get("notice").textContent = link.href;
   }
+};
+
+get("retry").onclick = () => {
+  if (arena && !engineReady) arena.contentWindow.location.reload();
 };
