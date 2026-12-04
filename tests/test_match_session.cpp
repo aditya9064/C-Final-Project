@@ -88,7 +88,7 @@ TEST_CASE("Solo match patrols, engages and restarts without a network peer") {
     }
   });
   host.setBotTargetVisible(true);
-  for (int i = 0; i < 7; ++i) {
+  for (int i = 0; i < 9; ++i) {
     host.step(0.1f);
   }
   CHECK(shots == 0);

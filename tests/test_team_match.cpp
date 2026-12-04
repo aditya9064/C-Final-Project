@@ -299,7 +299,7 @@ TEST_CASE("Team bots independently patrol and engage only opponents") {
     CHECK((bot < fireteam::TeamLobby::kTeamSize) != (target < fireteam::TeamLobby::kTeamSize));
     return true;
   };
-  for (int i = 0; i < 9; ++i) {
+  for (int i = 0; i < 11; ++i) {
     match.updateBots(0.1f, seen);
     match.step(0.1f);
   }

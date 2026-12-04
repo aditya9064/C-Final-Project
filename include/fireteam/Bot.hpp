@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <functional>
+#include <random>
 
 #include "fireteam/Player.hpp"
 
@@ -13,9 +14,9 @@ namespace fireteam {
 class Bot {
  public:
   Bot() = default;
-  explicit Bot(std::array<Vector3, 4> waypoints, float grenadeDelay = 7.0f);
+  explicit Bot(std::array<Vector3, 4> waypoints, float grenadeDelay = 7.0f, unsigned seed = 1);
   PlayerInput think(Vector3 position, Vector3 target, bool targetVisible,
-                    float deltaSeconds, const std::function<Vector3(Vector3, Vector3)>& nextStep = {});
+                    float deltaSeconds, const std::function<Vector3(Vector3, Vector3)>& nextStep = {}, std::size_t targetId = 0);
 
  private:
   std::array<Vector3, 4> waypoints_{{{18, 0, 0}, {12, 0, 0},
@@ -25,6 +26,8 @@ class Bot {
   float grenadeCooldown_ = 7.0f;
   float sightTime_ = 0.0f;
   std::size_t shotIndex_ = 0;
+  std::size_t targetId_ = 0;
+  std::minstd_rand aimRandom_{1};
   Vector3 lastPosition_{};
   bool hasLastPosition_ = false;
   bool wasMoving_ = false;

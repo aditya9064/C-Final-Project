@@ -6,15 +6,15 @@
 
 namespace fireteam {
 
-Bot::Bot(std::array<Vector3, 4> waypoints, float grenadeDelay)
-    : waypoints_(waypoints), grenadeCooldown_(grenadeDelay) {
+Bot::Bot(std::array<Vector3, 4> waypoints, float grenadeDelay, unsigned seed)
+    : waypoints_(waypoints), grenadeCooldown_(grenadeDelay), aimRandom_(seed) {
   if (!std::isfinite(grenadeDelay) || grenadeDelay < 0.0f) {
     throw std::invalid_argument("Bot grenade delay must be finite and non-negative");
   }
 }
 
 PlayerInput Bot::think(Vector3 position, Vector3 target, bool targetVisible,
-                       float deltaSeconds, const std::function<Vector3(Vector3, Vector3)>& nextStep) {
+                       float deltaSeconds, const std::function<Vector3(Vector3, Vector3)>& nextStep, std::size_t targetId) {
   if (!std::isfinite(deltaSeconds) || deltaSeconds < 0.0f) {
     throw std::invalid_argument("Bot update time must be finite and non-negative");
   }
@@ -43,6 +43,10 @@ PlayerInput Bot::think(Vector3 position, Vector3 target, bool targetVisible,
   direction.y = 0.0f;
   PlayerInput input;
   if (targetVisible && direction.length() <= 40.0f) {
+    if (targetId != targetId_) {
+      targetId_ = targetId;
+      sightTime_ = 0.0f;
+    }
     sightTime_ += deltaSeconds;
     strafeTime_ += deltaSeconds;
     if (strafeTime_ >= 2.0f) {
@@ -58,16 +62,17 @@ PlayerInput Bot::think(Vector3 position, Vector3 target, bool targetVisible,
       input.grenadePressed = true;
       grenadeCooldown_ = 18.0f;
     }
-    if (sightTime_ >= 0.8f && fireCooldown_ <= 0.0f) {
-      constexpr std::array<float, 6> aimOffsets{0.035f, 0.0f, -0.025f,
-                                               0.012f, 0.0f, -0.035f};
+    if (sightTime_ >= 1.0f && fireCooldown_ <= 0.0f) {
+      // A lateral miss remains possible up close, and angular error grows with range.
+      const float spread = std::atan2(0.55f, std::max(direction.length(), 1.0f)) + 0.035f;
+      std::uniform_real_distribution<float> offset(-spread, spread);
       constexpr float pi = 3.14159265358979323846f;
-      input.yaw = std::remainder(input.yaw + aimOffsets[shotIndex_ % aimOffsets.size()],
-                                 2.0f * pi);
+      input.yaw = std::remainder(input.yaw + offset(aimRandom_), 2.0f * pi);
+      input.pitch = std::clamp(input.pitch + offset(aimRandom_) * 0.45f, -1.5f, 1.5f);
       ++shotIndex_;
       input.firePressed = true;
       // Short volleys alternate with a readable pause between attacks.
-      fireCooldown_ = shotIndex_ % 3 == 0 ? 1.05f : 0.21f;
+      fireCooldown_ = shotIndex_ % 3 == 0 ? 1.45f : 0.28f;
     }
     wasMoving_ = true;
     return input;

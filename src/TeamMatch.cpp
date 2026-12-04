@@ -114,7 +114,7 @@ void TeamMatch::resetBot(std::size_t slot) {
                      Vector3{side * 14.0f, 0, lane},
                      Vector3{-side * 14.0f, 0, lane},
                      Vector3{-side * 35.0f, 0, lane}},
-                    7.0f + static_cast<float>(slot % TeamLobby::kTeamSize) * 1.5f};
+                    7.0f + static_cast<float>(slot % TeamLobby::kTeamSize) * 1.5f, static_cast<unsigned>(slot + 1)};
 }
 
 void TeamMatch::rememberInput(std::size_t slot, const PlayerInput& input) {
@@ -224,7 +224,7 @@ void TeamMatch::updateBots(float deltaSeconds, const VisibilityResolver& visible
     std::function<Vector3(Vector3, Vector3)> next;
     if (path_) next = [this, i](Vector3 from, Vector3 to) { return path_(i, from, to); };
     auto input = bots_[i].think(players_[i]->position(), aimTarget,
-                                targetVisible, deltaSeconds, next);
+                                targetVisible, deltaSeconds, next, target);
     // Steer apart in the actor's movement axes without turning its aim.
     if (path_) {
       Vector3 away{};
