@@ -127,6 +127,7 @@ server.on("upgrade", (req, socket, head) => {
   upstream.on("close", () => socket.destroy());
 });
 
-server.listen(port, "127.0.0.1", () => {
-  console.log(`Fireteam web server: http://127.0.0.1:${port}`);
+const bindHost = process.env.FIRETEAM_BIND_HOST ?? "127.0.0.1";
+server.listen(port, bindHost, () => {
+  console.log(`Fireteam web server: http://${bindHost}:${port}`);
 });
