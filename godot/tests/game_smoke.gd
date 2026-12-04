@@ -217,7 +217,7 @@ func _run() -> void:
 	root.add_child(client_camera)
 	var client_visuals = load("res://scripts/player_visuals.gd").new()
 	root.add_child(client_visuals)
-	_check(client_visuals.setup(client, client_camera), "Client visuals failed to load")
+	_check(await client_visuals.setup(client, client_camera), "Client visuals failed to load")
 	await physics_frame
 	client_visuals.update_view(client.get_state())
 	if client_visuals.viewmodel != null:

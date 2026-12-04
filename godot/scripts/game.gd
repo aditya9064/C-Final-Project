@@ -81,7 +81,7 @@ func _ready() -> void:
 	_frame_menu_camera()
 	player_visuals = load("res://scripts/player_visuals.gd").new()
 	add_child(player_visuals)
-	if not player_visuals.setup(session, camera):
+	if not await player_visuals.setup(session, camera):
 		push_error("Could not initialize player visuals")
 		set_physics_process(false)
 		set_process_input(false)
@@ -103,6 +103,8 @@ func _ready() -> void:
 	_build_menu()
 	hud = load("res://scenes/hud.tscn").instantiate()
 	add_child(hud)
+	if web_mode:
+		session.notify_ready()
 	var port_index := args.find("--port")
 	if port_index != -1 and port_index + 1 < args.size():
 		port.value = int(args[port_index + 1])
@@ -227,7 +229,7 @@ func _on_error(message: String) -> void:
 	_set_mouse_capture(false)
 
 func _input(event: InputEvent) -> void:
-	if session == null:
+	if hud == null or session == null:
 		return
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		controls_active = false
@@ -266,7 +268,7 @@ func _input(event: InputEvent) -> void:
 			_capture()
 
 func _process(delta: float) -> void:
-	if camera == null or player_visuals == null:
+	if hud == null or camera == null or player_visuals == null:
 		return
 	var target_fov := 49.0 if aiming else (85.0 if sprinting else 77.0)
 	camera.fov = lerpf(camera.fov, target_fov, 1.0 - exp(-delta * 16.0))
@@ -308,7 +310,7 @@ func _process(delta: float) -> void:
 	last_feet = feet
 
 func _physics_process(delta: float) -> void:
-	if session == null:
+	if hud == null or session == null:
 		return
 	var state: Dictionary = session.get_state()
 	var local_id: int = state.local_player_id

@@ -75,6 +75,8 @@ func setup(session: Node3D, camera: Camera3D) -> bool:
 	add_child(reload_audio)
 	var team_mode: bool = session.get_state().get("team_mode", false)
 	for index in range(session.get_state().players.size()):
+		if OS.has_feature("web"):
+			await get_tree().process_frame
 		var body_name := "TeamPlayer%d" % (index + 1) if team_mode else ("HostPlayer" if index == 0 else "ClientPlayer")
 		var body := session.get_node(body_name) as CollisionObject3D
 		# The C++ capsule remains the collision shape; only its debug mesh is hidden.

@@ -49,9 +49,8 @@ func _ready() -> void:
 		bridge = browser_window.parent.fireteamBridge
 		active = true
 		state.active = true
-		_notify_ready.call_deferred()
 
-func _notify_ready() -> void:
+func notify_ready() -> void:
 	if bridge != null:
 		bridge.ready()
 
