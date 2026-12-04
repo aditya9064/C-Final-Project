@@ -108,13 +108,17 @@ void TeamMatch::resetBot(std::size_t slot) {
   const float side = slot < TeamLobby::kTeamSize ? -1.0f : 1.0f;
   // The open ends of the engine hall, the signal road, and the rail siding.
   constexpr std::array<float, 3> lanes{-18.0f, 4.8f, 17.0f};
-  const float lane = lanes[(slot % TeamLobby::kTeamSize) % lanes.size()] +
-                     static_cast<float>((slot % TeamLobby::kTeamSize) / 3) * 0.28f;
-  bots_[slot] = Bot{{Vector3{side * 37.0f, 0, lane},
-                     Vector3{side * 14.0f, 0, lane},
-                     Vector3{-side * 14.0f, 0, lane},
-                     Vector3{-side * 35.0f, 0, lane}},
-                    7.0f + static_cast<float>(slot % TeamLobby::kTeamSize) * 1.5f, static_cast<unsigned>(slot + 1)};
+  const auto seat = slot % TeamLobby::kTeamSize;
+  const auto entry = seat % lanes.size();
+  const auto variant = seat / lanes.size();
+  const auto crossing = (entry + variant) % lanes.size();
+  const auto exit = (crossing + (variant == 3 ? 2 : 1)) % lanes.size();
+  const float approach = 37.0f - 2.0f * static_cast<float>(variant);
+  bots_[slot] = Bot{{Vector3{side * approach, 0, lanes[entry]},
+                     Vector3{side * 14.0f, 0, lanes[crossing]},
+                     Vector3{-side * 14.0f, 0, lanes[crossing]},
+                     Vector3{-side * 35.0f, 0, lanes[exit]}},
+                    7.0f + static_cast<float>(seat) * 1.5f, static_cast<unsigned>(slot + 1)};
 }
 
 void TeamMatch::rememberInput(std::size_t slot, const PlayerInput& input) {

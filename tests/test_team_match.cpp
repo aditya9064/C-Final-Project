@@ -26,6 +26,23 @@ TEST_CASE("Bots strafe while engaging and reverse when stuck") {
   CHECK(fireteam::isValidPlayerInput(input));
 }
 
+TEST_CASE("Teammates independently strafe and hold when facing the same opponent") {
+  Bot left{{}, 7, 2};
+  Bot right{{}, 7, 3};
+  int opposite = 0;
+  int heldAlone = 0;
+  for (int tick = 0; tick < 300; ++tick) {
+    const Vector3 position{0.02f * tick, 0, 0};
+    const Vector3 target{position.x, 0, -12};
+    const auto a = left.think(position, target, true, 0.05f);
+    const auto b = right.think(position, target, true, 0.05f);
+    opposite += a.moveX * b.moveX < 0;
+    heldAlone += (a.moveX == 0) != (b.moveX == 0);
+  }
+  CHECK(opposite > 20);
+  CHECK(heldAlone > 20);
+}
+
 TEST_CASE("Bots throw grenades only at suitable visible targets with a cooldown") {
   Bot bot;
   int grenades = 0;

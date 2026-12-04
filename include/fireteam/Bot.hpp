@@ -32,7 +32,9 @@ class Bot {
   bool hasLastPosition_ = false;
   bool wasMoving_ = false;
   int strafeDirection_ = 1;
-  float strafeTime_ = 0.0f;
+  std::minstd_rand movementRandom_{907};
+  float strafeRemaining_ = 1.8f;
+  float holdRemaining_ = 0.0f;
   float blockedTime_ = 0.0f;
   float recoveryTime_ = 0.0f;
 };
