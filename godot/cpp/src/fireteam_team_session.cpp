@@ -55,6 +55,7 @@ void FireteamTeamSession::_bind_methods() {
                        &FireteamTeamSession::set_grenade_state);
   ClassDB::bind_method(D_METHOD("set_bot_visibility", "bot", "target", "visible"),
                        &FireteamTeamSession::set_bot_visibility);
+  ClassDB::bind_method(D_METHOD("shot_origin", "id"), &FireteamTeamSession::shot_origin);
   ClassDB::bind_method(D_METHOD("get_state"), &FireteamTeamSession::get_state);
   ADD_SIGNAL(MethodInfo("session_error", PropertyInfo(Variant::STRING, "message")));
   ADD_SIGNAL(MethodInfo("shot_fired", PropertyInfo(Variant::INT, "player_id"),
@@ -227,6 +228,13 @@ bool FireteamTeamSession::set_bot_visibility(int bot, int target, bool visible) 
   } catch (const std::exception& error) { report_error(error); return false; }
 }
 
+godot::Vector3 FireteamTeamSession::shot_origin(int id) const {
+  if (!session_.isHost() || id < 1 || id > static_cast<int>(TeamLobby::kSlotCount)) return {};
+  const auto* player = session_.hostPlayer(slotFor(id));
+  if (!player) return {};
+  return toGodot(player->position()) + godot::Vector3(0, player->crouching() ? 0.92f : 1.63f, 0);
+}
+
 godot::Dictionary FireteamTeamSession::get_state() const {
   const auto snapshot = session_.snapshot();
   godot::Dictionary state;
@@ -305,8 +313,10 @@ void FireteamTeamSession::synchronize_bodies() {
     body->set_visible(alive && i != localSlot);
     body->set_collision_layer(alive && session_.isHost() ? 2 : 0);
     body->set_collision_mask(session_.isHost() ? 1 : 0);
-    body->set_position(toGodot(player.position));
-    body->set_rotation({0, -player.yaw, 0});
+    const auto position = toGodot(player.position);
+    if (body->get_position() != position) body->set_position(position);
+    const godot::Vector3 rotation{0, -player.yaw, 0};
+    if (body->get_rotation() != rotation) body->set_rotation(rotation);
   }
 }
 

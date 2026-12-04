@@ -35,6 +35,7 @@ class FireteamTeamSession : public godot::Node3D {
   bool damage_blast(int attacker, const godot::Array& damage);
   bool set_grenade_state(int player, bool active, godot::Vector3 position);
   bool set_bot_visibility(int bot, int target, bool visible);
+  godot::Vector3 shot_origin(int id) const;
   godot::Dictionary get_state() const;
 
  protected:

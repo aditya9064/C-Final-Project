@@ -14,6 +14,8 @@ const GRENADE_UP_SPEED := 7.0
 
 var session
 var navigation
+var team_bodies: Array[CharacterBody3D] = []
+var body_seats := {}
 var authoritative_session := false
 var grenades: Array[RigidBody3D] = []
 var grenade_times: Array[float] = []
@@ -33,6 +35,10 @@ func setup(host_session: Node3D) -> void:
 		remote_grenades.append(null)
 		remote_grenade_owners.append(Vector2i.ZERO)
 	if session.has_method("configure_arena"):
+		for seat in range(1, Roster.TOTAL + 1):
+			var actor := session.get_node("TeamPlayer%d" % seat) as CharacterBody3D
+			team_bodies.append(actor)
+			body_seats[actor] = seat
 		navigation = preload("res://scripts/yard_navigation.gd").new(session)
 		session.configure_arena(navigation.next_step, navigation.spawn_rating)
 	session.shot_fired.connect(_on_shot_fired)
@@ -45,7 +51,7 @@ func _physics_process(delta: float) -> void:
 	if state.get("team_mode", false) and authoritative_session and state.host and state.phase == 1:
 		if navigation != null:
 			navigation.actors = state.players
-			if not navigation.built:
+			if not navigation.built and state.players.any(func(p): return p.controller == 2):
 				navigation.build()
 		# Sample each bot's opponents every four ticks. The simulation keeps the last result.
 		var batch := Engine.get_physics_frames() % 4
@@ -221,28 +227,30 @@ func _show_explosion(center: Vector3) -> void:
 
 
 func _on_shot_fired(player_id: int, yaw: float, pitch: float, damage: int, shot_range: float) -> void:
-	var state: Dictionary = session.get_state()
-	if not state.host or state.phase != 1:
-		push_error("Shot resolution requires an active authoritative host")
-		return
-	var team_mode: bool = state.get("team_mode", false)
-	var shooter_name := "TeamPlayer%d" % player_id if team_mode else ("HostPlayer" if player_id == 1 else "ClientPlayer")
-	var shooter: CharacterBody3D = session.get_node(shooter_name)
-	var origin: Vector3 = state.players[player_id - 1].position + Vector3.UP * _eye_height(state.players[player_id - 1])
+	var shooter: CharacterBody3D
+	var origin: Vector3
+	if not team_bodies.is_empty():
+		shooter = team_bodies[player_id - 1]
+		origin = session.shot_origin(player_id)
+	else:
+		var state: Dictionary = session.get_state()
+		if not state.host or state.phase != 1:
+			return
+		shooter = session.get_node("HostPlayer" if player_id == 1 else "ClientPlayer")
+		origin = state.players[player_id - 1].position + Vector3.UP * _eye_height(state.players[player_id - 1])
 	var direction := Vector3(sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
 	var query := PhysicsRayQueryParameters3D.create(origin, origin + direction * shot_range, SHOT_MASK)
 	query.exclude = [shooter.get_rid()]
 	var hit: Dictionary = session.get_world_3d().direct_space_state.intersect_ray(query)
-	for index in range(state.players.size()):
-		if index == player_id - 1:
-			continue
-		var target_name := "TeamPlayer%d" % (index + 1) if team_mode else ("HostPlayer" if index == 0 else "ClientPlayer")
-		if hit.get("collider") == session.get_node(target_name):
-			var applied: bool
-			if team_mode:
-				applied = session.damage_player(player_id, index + 1, damage)
-			else:
-				applied = session.damage_player(index + 1, damage, player_id)
-			if not applied:
+	var collider = hit.get("collider")
+	if collider == null:
+		return
+	if not team_bodies.is_empty():
+		var target: int = body_seats.get(collider, 0)
+		if target and not session.damage_player(player_id, target, damage):
+			push_error("Could not apply authoritative shot damage")
+	else:
+		var target := 2 if player_id == 1 else 1
+		if collider == session.get_node("ClientPlayer" if target == 2 else "HostPlayer"):
+			if not session.damage_player(target, damage, player_id):
 				push_error("Could not apply authoritative shot damage")
-			break
