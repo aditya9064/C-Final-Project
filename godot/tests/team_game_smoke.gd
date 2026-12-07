@@ -117,11 +117,30 @@ func _run() -> void:
 	feedback.players[10].controller = 1
 	game.hud.update_state(feedback, true)
 	_check(game.hud.feed.text.contains("VIPER  eliminated  SCOUT"), "Kill feed must name the credited attacker and victim")
+	for seconds in [3.9, 2.8, 1.7, 0.1]:
+		feedback.players[0].respawn_remaining = seconds
+		game.hud.update_state(feedback, true)
+		_check(game.hud.respawn_popup.visible and game.hud.respawn_countdown.text == "Respawn in %d" % ceili(seconds),
+			"Death popup must count down using the local player's timer")
+	feedback.players[0].health = 100
+	feedback.players[0].respawn_remaining = 0.0
+	game.hud.update_state(feedback, true)
+	_check(game.hud.respawn_popup.visible and game.hud.respawn_title.text == "RESPAWNED" and game.hud.respawn_countdown.text == "0",
+		"Respawn must show zero even when the last dead snapshot had time remaining")
+	game.hud.update_state(feedback, true)
+	game.hud._process(0.7)
+	_check(not game.hud.respawn_popup.visible, "Respawn confirmation must clear automatically")
+	feedback.players[10].health = 0
+	game.hud.update_state(feedback, true)
+	_check(not game.hud.respawn_popup.visible, "Another player's death must not open the local popup")
+	feedback.players[0].health = 0
+	game.hud.update_state(feedback, true)
 	var completed: Dictionary = game.session.get_state().duplicate(true)
 	completed.phase = 2
 	completed.scores[0] = 75
 	completed.winner_id = 1
 	game.hud.update_state(completed, false)
+	_check(not game.hud.respawn_popup.visible, "Match end must dismiss the respawn popup")
 	_check(game.hud.visible and game.hud.result_label.text == "TEAL WINS",
 		"Team result must remain visible while the menu is open")
 	var shot_direction: Vector3 = game.session.get_state().players[11].position - game.session.get_state().players[1].position

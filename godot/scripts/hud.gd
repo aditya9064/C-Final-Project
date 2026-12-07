@@ -17,6 +17,10 @@ var shield_label: Label
 var team_label: Label
 var phase_label: Label
 var result_label: Label
+var respawn_popup := PanelContainer.new()
+var respawn_title: Label
+var respawn_countdown: Label
+var respawn_notice_time := 0.0
 var crosshair: Control
 var ammo_label: Label
 var damage_indicator: Label
@@ -98,6 +102,7 @@ func _ready() -> void:
 	hit_indicator.offset_left = 22
 	hit_indicator.offset_top = -29
 	hit_indicator.hide()
+	_build_respawn_popup(root)
 	hide()
 
 func _process(delta: float) -> void:
@@ -109,6 +114,10 @@ func _process(delta: float) -> void:
 	health_tint.modulate.a = minf(0.60, damage_time)
 	feed_time = maxf(0.0,feed_time-delta)
 	feed.visible = feed_time > 0.0
+	if respawn_notice_time > 0.0:
+		respawn_notice_time = maxf(0.0, respawn_notice_time - delta)
+		if respawn_notice_time == 0.0:
+			respawn_popup.hide()
 
 
 func _panel() -> StyleBoxFlat:
@@ -120,6 +129,44 @@ func _label(text: String, size: int, color: Color) -> Label:
 	l.add_theme_constant_override("shadow_offset_y",1)
 	l.add_theme_color_override("font_shadow_color",Color("#12191dbb"))
 	return l
+
+func _build_respawn_popup(root: Control) -> void:
+	root.add_child(respawn_popup)
+	respawn_popup.custom_minimum_size = Vector2(242, 82)
+	respawn_popup.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	respawn_popup.position.y -= 84
+	respawn_popup.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	respawn_popup.add_theme_stylebox_override("panel", MatchStyle.panel(MatchStyle.INK, MatchStyle.ACCENT, 12))
+	var column := VBoxContainer.new()
+	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_theme_constant_override("separation", 0)
+	respawn_popup.add_child(column)
+	respawn_title = _label("YOU DIED", 15, MatchStyle.PAPER)
+	respawn_countdown = _label("", 28, MatchStyle.ACCENT)
+	for line in [respawn_title, respawn_countdown]:
+		line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		column.add_child(line)
+	respawn_popup.hide()
+
+func _update_respawn_popup(state: Dictionary, player: Dictionary) -> void:
+	if not state.get("team_mode", false) or state.phase != 1:
+		respawn_popup.hide()
+		respawn_notice_time = 0.0
+	elif player.health <= 0:
+		respawn_title.text = "YOU DIED"
+		respawn_countdown.text = "Respawn in %d" % ceili(player.respawn_remaining)
+		respawn_notice_time = 0.0
+		respawn_popup.show()
+	elif respawn_popup.visible and previous_player_id == player.id and previous_health == 0:
+		# The host restores health on the tick the countdown reaches zero.
+		respawn_title.text = "RESPAWNED"
+		respawn_countdown.text = "0"
+		respawn_notice_time = 0.6
+		respawn_popup.show()
+	elif previous_player_id != player.id:
+		respawn_popup.hide()
+		respawn_notice_time = 0.0
 
 func _build_crosshair(root: Control) -> void:
 	crosshair = Control.new()
@@ -257,6 +304,8 @@ func update_state(state: Dictionary, controls_active: bool) -> void:
 	var player_id: int = state.local_player_id
 	visible = state.active and (controls_active or (state.get("team_mode", false) and state.phase == 2)) and player_id >= 1 and player_id <= state.players.size()
 	if not visible:
+		respawn_popup.hide()
+		respawn_notice_time = 0.0
 		last_life.clear()
 		feed_lines.clear()
 		feed_time = 0.0
@@ -268,8 +317,12 @@ func update_state(state: Dictionary, controls_active: bool) -> void:
 		return
 	var player: Dictionary = state.players[player_id - 1]
 	if player.id != player_id:
+		previous_player_id = 0
+		respawn_notice_time = 0.0
+		respawn_popup.hide()
 		hide()
 		return
+	_update_respawn_popup(state, player)
 	if previous_player_id == player_id and player.damage_dealt > previous_damage_dealt:
 		hit_sound.play()
 		hit_indicator.text = str(player.damage_dealt - previous_damage_dealt)
@@ -365,7 +418,4 @@ func update_state(state: Dictionary, controls_active: bool) -> void:
 	elif state.phase == 2 and state.winner_id == 0:
 		result_label.visible = true
 		result_label.text = "DRAW"
-	elif state.get("team_mode", false) and state.phase == 1 and player.health <= 0:
-		result_label.visible = true
-		result_label.text = "RESPAWN IN %d" % ceili(player.respawn_remaining)
 	crosshair.visible = state.phase == 1 and player.health > 0
