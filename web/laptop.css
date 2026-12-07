@@ -1,0 +1,115 @@
+:root {
+  color-scheme: dark;
+  font:
+    600 clamp(13px, 1.5vw, 18px) system-ui,
+    sans-serif;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  overflow: hidden;
+  background: #26353b;
+  color: #f5f7ee;
+}
+#canvas {
+  width: 100vw;
+  height: 100vh;
+  display: block;
+  outline: none;
+}
+#score,
+#vitals,
+#hint,
+#roster,
+#menu,
+#feedback {
+  position: absolute;
+  background: #142125e8;
+  border-radius: 4px;
+  padding: 0.55em 0.85em;
+}
+#score {
+  top: 0.8rem;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  border-bottom: 2px solid #f0ca68;
+}
+#vitals {
+  bottom: 1rem;
+  left: 1rem;
+  border-left: 3px solid #68c4be;
+}
+#hint {
+  bottom: 1rem;
+  right: 1rem;
+  font-size: 0.78rem;
+  max-width: 45%;
+}
+#hint:empty,
+#feedback:empty,
+#score:empty,
+#vitals:empty {
+  display: none;
+}
+#crosshair,
+#feedback,
+#menu,
+#roster {
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+#crosshair {
+  position: absolute;
+  font: 20px monospace;
+  text-shadow: 0 1px 2px black;
+  pointer-events: none;
+}
+#feedback {
+  top: 40%;
+  text-align: center;
+}
+#roster,
+#menu {
+  width: min(92vw, 34rem);
+  padding: 1.2rem;
+  white-space: pre-line;
+}
+#menu p {
+  font-size: 0.85rem;
+  line-height: 1.65;
+  color: #ccdad8;
+}
+h1 {
+  font-size: 1.45rem;
+  margin: 0;
+}
+button {
+  cursor: pointer;
+  padding: 0.65rem 1rem;
+  margin-right: 0.5rem;
+  border: 1px solid #678083;
+  border-radius: 3px;
+  background: #24383b;
+  color: inherit;
+  font: inherit;
+}
+#resume,
+#rematch {
+  background: #f4cd67;
+  color: #242116;
+}
+
+#map {
+  position: absolute;
+  top: 1rem;
+  left: 1rem;
+  width: min(16vw, 180px);
+  height: auto;
+  opacity: 0.9;
+  border: 1px solid #9caaa5;
+  pointer-events: none;
+}

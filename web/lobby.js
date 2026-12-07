@@ -45,6 +45,7 @@ function showArena() {
     return;
   document.body.classList.add("playing");
   arena.contentWindow.focus();
+  arena.contentDocument?.getElementById("canvas")?.focus();
 }
 
 function renderRoster() {
@@ -101,6 +102,10 @@ window.fireteamBridge = {
     send({ type: "ready" });
     showArena();
   },
+  loadFailed(message) {
+    get("download").textContent = message;
+    get("retry").hidden = false;
+  },
   drain() {
     if (!pending.length && !pendingFrame) return "";
     const messages = pending;
@@ -117,6 +122,27 @@ window.fireteamBridge = {
   },
 };
 
+// Integrated, software and unidentified adapters start with the smaller arena.
+function arenaPage() {
+  const quality = get("graphics").value;
+  if (quality === "full") return "/index.html";
+  if (quality === "auto") {
+    try {
+      const probe = document.createElement("canvas").getContext("webgl2", {
+        failIfMajorPerformanceCaveat: true,
+      });
+      if (probe) {
+        const info = probe.getExtension("WEBGL_debug_renderer_info");
+        const gpu = info ? probe.getParameter(info.UNMASKED_RENDERER_WEBGL) : "";
+        probe.getExtension("WEBGL_lose_context")?.loseContext();
+        if (/apple (gpu|m[1-9])|geforce|radeon (rx|pro)/i.test(gpu) &&
+            (navigator.hardwareConcurrency ?? 8) >= 6) return "/index.html";
+      }
+    } catch {}
+  }
+  return "/laptop.html";
+}
+
 function receive(msg) {
   if (msg.type === "seat") {
     seat = msg;
@@ -127,7 +153,7 @@ function receive(msg) {
     arena = document.createElement("iframe");
     arena.title = "Strike Yard arena";
     arena.allow = "autoplay; fullscreen; clipboard-write";
-    arena.src = "/index.html";
+    arena.src = arenaPage();
     arena.addEventListener("load", () => {
       const status = arena?.contentDocument?.getElementById("status-notice");
       if (!status) return;
@@ -179,6 +205,8 @@ function receive(msg) {
 
 try {
   tag.value = localStorage.getItem("strike-tag") || "";
+  const quality = localStorage.getItem("strike-graphics");
+  if (["auto", "laptop", "full"].includes(quality)) get("graphics").value = quality;
   const saved = localStorage.getItem("strike-team");
   if (["0", "1", "2"].includes(saved)) entry.elements.team.value = saved;
 } catch {}
@@ -204,6 +232,7 @@ entry.addEventListener("submit", (e) => {
   try {
     localStorage.setItem("strike-tag", playerTag);
     localStorage.setItem("strike-team", String(team));
+    localStorage.setItem("strike-graphics", get("graphics").value);
   } catch {}
   for (const button of entry.querySelectorAll("button")) button.disabled = true;
   get("notice").textContent = "Connecting…";

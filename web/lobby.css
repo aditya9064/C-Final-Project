@@ -157,6 +157,9 @@ input:not([type="radio"]) {
   margin: 0.75rem 0;
   font-weight: 600;
 }
+.field select {
+  flex: 1; font: inherit; padding: .65rem; color: inherit; background: #182428; border: 1px solid #617375;
+}
 .field input {
   flex: 1;
   min-width: 0;

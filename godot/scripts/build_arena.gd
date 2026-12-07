@@ -1246,7 +1246,7 @@ func _apply_preset() -> void:
 		get_viewport().mesh_lod_threshold = 5.0 if OS.has_feature("web") else 2.5
 		get_viewport().size_changed.connect(_size_game_render)
 		_size_game_render()
-		if OS.has_feature("web"):
+		if OS.has_feature("web") or OS.has_feature("windows"):
 			if _sun:
 				_sun.shadow_enabled = false
 		print("GRAPHICS_PRESET: performance")
@@ -1258,8 +1258,8 @@ func _apply_preset() -> void:
 # the 3D pass on Retina and other high-density displays, including after resize.
 func _size_game_render() -> void:
 	var viewport := get_viewport()
-	var pixels := viewport.get_visible_rect().size
-	var target_height := 640.0 if OS.has_feature("web") else 900.0
+	var pixels := Vector2(viewport.size) if viewport is Window else viewport.get_visible_rect().size
+	var target_height := 640.0 if OS.has_feature("web") or OS.has_feature("windows") else 900.0
 	viewport.scaling_3d_scale = clampf(target_height / maxf(pixels.y, 1.0), 0.25, 1.0)
 
 # =============================================================================

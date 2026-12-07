@@ -249,6 +249,8 @@ func _input(event: InputEvent) -> void:
 		camera.rotation = Vector3(clampf(pitch + recoil,-1.5,1.5), -yaw, 0)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
 		aiming = event.pressed and controls_active and session.get_state().phase == 1
+	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F:
+		fire_pending = controls_active and session.get_state().phase == 1
 	elif event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_R:
 		if controls_active and session.get_state().phase == 1:
 			reload_pending = true
@@ -386,16 +388,22 @@ func _physics_process(delta: float) -> void:
 		move.x = float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A))
 		move.y = float(Input.is_physical_key_pressed(KEY_W)) - float(Input.is_physical_key_pressed(KEY_S))
 		move = move.limit_length()
+		var turn := float(Input.is_physical_key_pressed(KEY_RIGHT)) - float(Input.is_physical_key_pressed(KEY_LEFT))
+		var tilt := float(Input.is_physical_key_pressed(KEY_UP)) - float(Input.is_physical_key_pressed(KEY_DOWN))
+		var look_speed := 1.0 if aiming else 1.9
+		yaw = wrapf(yaw + turn * look_speed * delta, -PI, PI)
+		pitch = clampf(pitch + tilt * look_speed * delta, -1.5, 1.5)
 	if (state.host or state.connected) and state.phase == 1:
 		var crouch: bool = controls_active and state.phase == 1 and (
 			Input.is_key_pressed(KEY_CTRL) or Input.is_physical_key_pressed(KEY_CTRL)
 			or Input.is_physical_key_pressed(KEY_C))
 		var alive: bool = local_id > 0 and state.players[local_id-1].health > 0
-		sprinting = controls_active and alive and move.y > 0.5 and Input.is_physical_key_pressed(KEY_SHIFT) and not (aiming or crouch or trigger_held or fire_pending or reload_pending or state.players[local_id-1].reloading)
+		var firing := fire_pending or trigger_held or (controls_active and alive and Input.is_physical_key_pressed(KEY_F))
+		sprinting = controls_active and alive and move.y > 0.5 and Input.is_physical_key_pressed(KEY_SHIFT) and not (aiming or crouch or firing or reload_pending or state.players[local_id-1].reloading)
 		if aiming:
 			move *= 0.62
 		movement_amount = move.length() if alive else 0.0
-		session.set_input(move.x, move.y, yaw, clampf(pitch + recoil,-1.5,1.5), fire_pending or trigger_held, reload_pending, grenade_pending, crouch, jump_pending, sprinting)
+		session.set_input(move.x, move.y, yaw, clampf(pitch + recoil,-1.5,1.5), firing, reload_pending, grenade_pending, crouch, jump_pending, sprinting)
 	fire_pending = false
 	reload_pending = false
 	grenade_pending = false

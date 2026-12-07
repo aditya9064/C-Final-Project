@@ -242,7 +242,7 @@ func _build_matchbar(root: Control) -> void:
 	network_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	network_stats.hide()
 	col.add_child(network_stats)
-	capture_hint = _label("Click the arena to enable mouse look", 13, MatchStyle.ACCENT)
+	capture_hint = _label("Click for mouse look · Arrows aim · F fires", 13, MatchStyle.ACCENT)
 	capture_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(capture_hint)
 	result_label = _label("",15,MatchStyle.ACCENT)

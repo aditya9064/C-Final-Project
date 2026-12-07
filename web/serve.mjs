@@ -10,9 +10,17 @@ import { fileURLToPath } from "node:url";
 const web = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(process.env.FIRETEAM_WEB_ROOT ?? path.join(web, "../build-web"));
 const lobbyFiles = new Map([["/", "lobby.html"], ["/lobby.js","lobby.js"], ["/lobby.css","lobby.css"], ["/strike-yard.webp","strike-yard.webp"]]);
+for (const name of ["laptop.html", "laptop.js", "laptop-renderer.js", "laptop.css", "laptop-yard.json"]) {
+  lobbyFiles.set("/" + name, name);
+}
+for (const sound of ["rifle", "hit", "reload"]) {
+  lobbyFiles.set("/sound/" + sound + ".wav", "../godot/assets/audio/" + sound + ".wav");
+}
 const port = Number(process.env.PORT ?? 8080);
 const matchPort = Number(process.env.FIRETEAM_MATCH_PORT ?? 28770);
 const types = {
+  ".wav": "audio/wav",
+  ".json": "application/json",
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".wasm": "application/wasm",
