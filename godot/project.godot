@@ -20,3 +20,6 @@ window/stretch/aspect="expand"
 renderer/rendering_method="forward_plus"
 renderer/rendering_method.windows="gl_compatibility"
 renderer/rendering_method.web="gl_compatibility"
+
+; Skip the second geometry submission on integrated browser GPUs.
+driver/depth_prepass/enable.web=false

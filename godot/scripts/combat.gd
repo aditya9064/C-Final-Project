@@ -12,6 +12,10 @@ const GRENADE_DAMAGE := 100
 const GRENADE_RANGE := 15.0
 const GRENADE_UP_SPEED := 7.0
 
+# Share the geometry across simultaneous grenades; each blast still fades independently.
+var grenade_mesh := SphereMesh.new()
+var blast_sphere := SphereMesh.new()
+var blast_ring := TorusMesh.new()
 var session
 var navigation
 var team_bodies: Array[CharacterBody3D] = []
@@ -28,6 +32,21 @@ func _eye_height(player: Dictionary) -> float:
 
 func setup(host_session: Node3D) -> void:
 	session = host_session
+	grenade_mesh.radius = 0.12
+	grenade_mesh.height = 0.24
+	grenade_mesh.radial_segments = 12
+	grenade_mesh.rings = 6
+	var finish := StandardMaterial3D.new()
+	finish.albedo_color = Color(0.25, 0.3, 0.16)
+	grenade_mesh.material = finish
+	blast_sphere.radius = 0.5
+	blast_sphere.height = 1.0
+	blast_sphere.radial_segments = 24
+	blast_sphere.rings = 12
+	blast_ring.inner_radius = 0.42
+	blast_ring.outer_radius = 0.5
+	blast_ring.rings = 32
+	blast_ring.ring_segments = 8
 	authoritative_session = session.has_method("set_grenade_state")
 	for index in range(session.get_state().players.size()):
 		grenades.append(null)
@@ -109,14 +128,8 @@ func _physics_process(delta: float) -> void:
 			remote_grenade_owners[index] = Vector2i.ZERO
 
 func _grenade_mesh() -> MeshInstance3D:
-	var mesh := SphereMesh.new()
-	mesh.radius = 0.12
-	mesh.height = 0.24
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color(0.25, 0.3, 0.16)
 	var visual := MeshInstance3D.new()
-	visual.mesh = mesh
-	visual.material_override = material
+	visual.mesh = grenade_mesh
 	return visual
 
 func _on_grenade_thrown(player_id: int, yaw: float, _pitch: float) -> void:
@@ -200,21 +213,15 @@ func _show_explosion(center: Vector3) -> void:
 	flash_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	flash_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	flash_material.albedo_color = Color(1.0, 0.56, 0.12, 0.85)
-	var sphere := SphereMesh.new()
-	sphere.radius = 0.5
-	sphere.height = 1.0
 	var flash := MeshInstance3D.new()
-	flash.mesh = sphere
+	flash.mesh = blast_sphere
 	flash.material_override = flash_material
 	flash.scale = Vector3.ONE * 0.4
 	effect.add_child(flash)
 	var ring_material := flash_material.duplicate() as StandardMaterial3D
 	ring_material.albedo_color = Color(1.0, 0.8, 0.28, 0.8)
-	var torus := TorusMesh.new()
-	torus.inner_radius = 0.42
-	torus.outer_radius = 0.5
 	var ring := MeshInstance3D.new()
-	ring.mesh = torus
+	ring.mesh = blast_ring
 	ring.material_override = ring_material
 	ring.scale = Vector3.ONE * 0.5
 	effect.add_child(ring)

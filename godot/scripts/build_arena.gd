@@ -48,6 +48,11 @@ extends Node3D
 # Cover heights were chosen against these: 1.28 m low cover hides a crouching
 # player (eye 0.92) but not a standing one (eye 1.63); 2.10 m tall cover hides a
 # standing player including the top of the head (1.80). Units are metres.
+const LaptopGraphics := preload("res://scripts/laptop_graphics.gd")
+var laptop_height := 600.0
+var laptop_sample_start := 0
+var laptop_frames := 0
+
 const PLAYER_HEIGHT := 1.80
 const STAND_EYE := 1.63
 const CROUCH_HEIGHT := 1.10
@@ -80,6 +85,7 @@ const WALL_T := 0.45     # perimeter wall thickness (m)
 @export var show_qa_mannequins := true
 
 var _static_boxes: Array[MeshInstance3D] = []
+var _two_sided := {}
 var _mat := {}            # name -> Material cache
 var _sun: DirectionalLight3D
 var _cam: Camera3D
@@ -319,6 +325,9 @@ func _sphere(radius: float, pos: Vector3, mat_key: String, squash := 1.0, parent
 	var sm := SphereMesh.new()
 	sm.radius = radius
 	sm.height = radius * 2.0
+	if LaptopGraphics.enabled:
+		sm.radial_segments = 16
+		sm.rings = 8
 	mi.mesh = sm
 	mi.material_override = _mat.get(mat_key)
 	mi.position = pos
@@ -343,8 +352,11 @@ func _flat_poly(pts: Array, mat_key: String, two_sided := true) -> MeshInstance3
 	mi.mesh = st.commit()
 	var m: Material = _mat[mat_key]
 	if two_sided:
-		m = m.duplicate()
-		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		if not _two_sided.has(mat_key):
+			var copy: BaseMaterial3D = m.duplicate()
+			copy.cull_mode = BaseMaterial3D.CULL_DISABLED
+			_two_sided[mat_key] = copy
+		m = _two_sided[mat_key]
 	mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
@@ -1044,6 +1056,7 @@ func _nature(name: String, base: Vector3, yaw: float, scale_or_height: float, ca
 	# Instance a MegaKit GLB keeping its baked (natural) materials. Trees take a
 	# target height in metres; props take a raw scale factor.
 	var inst: Node3D = _load_scene("nature/" + name).instantiate()
+	LaptopGraphics.apply_model(inst, "res://assets/models/nature/" + name + ".gltf")
 	var s := scale_or_height
 	if TREE_NATIVE.has(name):
 		s = scale_or_height / float(TREE_NATIVE[name])
@@ -1260,7 +1273,33 @@ func _size_game_render() -> void:
 	var viewport := get_viewport()
 	var pixels := Vector2(viewport.size) if viewport is Window else viewport.get_visible_rect().size
 	var target_height := 640.0 if OS.has_feature("web") or OS.has_feature("windows") else 900.0
+	if LaptopGraphics.enabled:
+		target_height = laptop_height
 	viewport.scaling_3d_scale = clampf(target_height / maxf(pixels.y, 1.0), 0.25, 1.0)
+
+# Use wall time because Godot limits delta during a long frame. Hysteresis
+# avoids oscillating between internal resolutions on a borderline device.
+func sample_laptop_frame() -> void:
+	var now := Time.get_ticks_msec()
+	if laptop_sample_start == 0 or now - laptop_sample_start > 4000:
+		laptop_sample_start = now
+		laptop_frames = 0
+		return
+	laptop_frames += 1
+	var elapsed := now - laptop_sample_start
+	if elapsed < 1500:
+		return
+	var ms := float(elapsed) / laptop_frames
+	var next := laptop_height
+	if ms > 35:
+		next = maxf(400, laptop_height - 80)
+	elif ms < 25:
+		next = minf(720, laptop_height + 40)
+	if next != laptop_height:
+		laptop_height = next
+		_size_game_render()
+	laptop_sample_start = now
+	laptop_frames = 0
 
 # =============================================================================
 # 13. Cameras, screenshot capture and benchmark

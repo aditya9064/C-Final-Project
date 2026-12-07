@@ -40,6 +40,7 @@ var identity_label: Label
 var network_stats: Label
 var capture_hint: Label
 var browser_document: JavaScriptObject
+var browser_graphics := ""
 var roster_panel := PanelContainer.new()
 var roster_rows: Array[Label] = []
 var score_mode: Label
@@ -56,6 +57,14 @@ var _team_id := 0
 func _ready() -> void:
 	if OS.has_feature("web"):
 		browser_document = JavaScriptBridge.get_interface("document")
+		var adapter := RenderingServer.get_video_adapter_name().to_lower()
+		var graphics := "WebGL 2"
+		if "swiftshader" in adapter or "llvmpipe" in adapter or "software" in adapter or "basic render" in adapter:
+			graphics = "Software rendering"
+		elif "intel" in adapter:
+			graphics = "Intel graphics"
+		var laptop := preload("res://scripts/laptop_graphics.gd").enabled
+		browser_graphics = "%s  ·  %s" % ["Laptop" if laptop else "Full detail", graphics]
 	add_child(shield_sound)
 	shield_sound.stream = preload("res://assets/audio/shield_break.wav")
 	shield_sound.volume_db = -11
@@ -385,7 +394,7 @@ func update_state(state: Dictionary, controls_active: bool) -> void:
 	if network_stats.visible:
 		var ack := float(state.get("input_ack_ms", -1))
 		var timing := "%d ms" % roundi(ack) if ack >= 0 else "waiting"
-		network_stats.text = "%d FPS    ·    Input acknowledgment %s" % [Engine.get_frames_per_second(), timing]
+		network_stats.text = "%d FPS    ·    Input acknowledgment %s\n%s" % [Engine.get_frames_per_second(), timing, browser_graphics]
 	if state.get("team_mode", false):
 		var humans := 0
 		for i in state.players.size():

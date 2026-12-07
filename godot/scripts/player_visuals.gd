@@ -1,5 +1,6 @@
 extends Node3D
 
+const LaptopGraphics := preload("res://scripts/laptop_graphics.gd")
 const Roster := preload("res://scripts/team_roster.gd")
 
 const StrideDirection := preload("res://scripts/stride_direction.gd")
@@ -45,6 +46,7 @@ var soldier_scales: Array[Vector3] = []
 var visual_scale_targets: Array[Vector3] = []
 var viewmodel: Node3D
 var animation_player: AnimationPlayer
+var pose_clocks: Array[float] = []
 var near_meshes: Array[Array] = []
 var distant_meshes: Array[Array] = []
 var using_distance: Array[bool] = []
@@ -157,6 +159,11 @@ func setup(session: Node3D, camera: Camera3D) -> bool:
 		var stride := StrideDirection.new()
 		skeleton.add_child(stride)
 		stride_directions.append(stride)
+		if LaptopGraphics.enabled:
+			player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+			upper.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+			skeleton.modifier_callback_mode_process = Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_MANUAL
+			pose_clocks.append(float(index % 5) / 75.0)
 		player.play("idle")
 		upper.play("idle")
 
@@ -259,9 +266,11 @@ func _render_soldiers(delta: float) -> void:
 	var weight := 1.0 - exp(-maxf(delta, 0.0) / VISUAL_SMOOTHING_SECONDS)
 	var window: Dictionary = network_poses.render_window(Time.get_ticks_msec()) if network_poses != null else {}
 	for index in range(soldiers.size()):
+		var soldier := soldiers[index]
+		if LaptopGraphics.enabled and soldier.visible:
+			_advance_laptop_pose(index, delta)
 		if not visual_initialized[index]:
 			continue
-		var soldier := soldiers[index]
 		var target := visual_targets[index]
 		if not distant_meshes.is_empty() and soldier.visible:
 			var squared_distance := view_camera.global_position.distance_squared_to(target)
@@ -294,6 +303,23 @@ func _render_soldiers(delta: float) -> void:
 		soldier.global_rotation.y = lerp_angle(soldier.global_rotation.y, facing, weight)
 		var stance_weight := 1.0 - exp(-maxf(delta, 0.0) / STANCE_SMOOTHING_SECONDS)
 		soldier.scale = soldier.scale.lerp(visual_scale_targets[index], stance_weight)
+
+# Move each actor every frame. Sample its original bone animations less often
+# at a distance, including death clips after network interpolation has stopped.
+func _advance_laptop_pose(index: int, delta: float) -> void:
+	var center := soldiers[index].global_position + Vector3.UP
+	pose_clocks[index] = minf(pose_clocks[index] + delta, 0.2)
+	var distance := view_camera.global_position.distance_squared_to(center)
+	if distance > 64 and not view_camera.is_position_in_frustum(center):
+		return
+	var interval := 0.0 if distance < 64 else (1.0 / 24.0 if distance < 400 else 1.0 / 12.0)
+	if pose_clocks[index] < interval:
+		return
+	var elapsed := pose_clocks[index]
+	pose_clocks[index] = 0
+	soldier_animations[index].advance(elapsed)
+	upper_animations[index].advance(elapsed)
+	stride_directions[index].get_skeleton().advance(elapsed)
 
 func _update_stride(index: int, travel: Vector3, delta: float) -> void:
 	var legs := soldier_animations[index]
@@ -491,6 +517,7 @@ func _make_soldier(path: String, weapon_path: String) -> Node3D:
 			var proxy := MeshInstance3D.new()
 			var filename: String = part[1].get_file().get_basename()
 			proxy.mesh = load("res://assets/models/distance/%s.res" % filename)
+			LaptopGraphics.apply_part(proxy, "res://assets/models/distance/%s.res" % filename)
 			proxy.skin = reference.skin
 			proxy.skeleton = reference.skeleton
 			proxy.transform = reference.transform
@@ -558,6 +585,7 @@ func _instantiate(path: String) -> Node3D:
 		push_error("Player model is not a 3D scene: " + path)
 		instance.free()
 		return null
+	LaptopGraphics.apply_model(instance, path)
 	return instance
 
 

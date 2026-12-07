@@ -50,6 +50,8 @@ var last_error := ""
 var controls_active := false
 var was_active := false
 var was_in_game := false
+const LaptopGraphics := preload("res://scripts/laptop_graphics.gd")
+var last_presentation_ms := -1000
 var web_mode := false
 
 func _ready() -> void:
@@ -60,6 +62,8 @@ func _ready() -> void:
 		set_process_input(false)
 		return
 	web_mode = OS.has_feature("web") or "--web-client" in args
+	if LaptopGraphics.enabled:
+		Engine.max_physics_steps_per_frame = 4
 	if web_mode:
 		team_mode = true
 		session = load("res://scripts/web_team_session.gd").new()
@@ -272,6 +276,8 @@ func _input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if hud == null or camera == null or player_visuals == null:
 		return
+	if LaptopGraphics.enabled and controls_active:
+		$Arena.sample_laptop_frame()
 	var target_fov := 49.0 if aiming else (85.0 if sprinting else 77.0)
 	camera.fov = lerpf(camera.fov, target_fov, 1.0 - exp(-delta * 16.0))
 	recoil = move_toward(recoil, 0.0, delta * (0.12 if trigger_held else 0.22))
@@ -331,9 +337,13 @@ func _physics_process(delta: float) -> void:
 		_set_mouse_capture(false)
 		menu.show()
 	was_in_game = in_game
-	player_visuals.update_view(state, delta)
-	_update_weapon_animation(state)
-	hud.update_state(state, controls_active)
+	var now := Time.get_ticks_msec()
+	if not LaptopGraphics.enabled or now - last_presentation_ms >= 32:
+		var visual_delta := minf((now - last_presentation_ms) * 0.001, 0.25) if LaptopGraphics.enabled else delta
+		last_presentation_ms = now
+		player_visuals.update_view(state, visual_delta)
+		_update_weapon_animation(state)
+		hud.update_state(state, controls_active)
 	host_button.disabled = state.active
 	solo_button.disabled = state.active
 	join_button.disabled = state.active

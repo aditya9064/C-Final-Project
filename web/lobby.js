@@ -102,10 +102,6 @@ window.fireteamBridge = {
     send({ type: "ready" });
     showArena();
   },
-  loadFailed(message) {
-    get("download").textContent = message;
-    get("retry").hidden = false;
-  },
   drain() {
     if (!pending.length && !pendingFrame) return "";
     const messages = pending;
@@ -122,7 +118,7 @@ window.fireteamBridge = {
   },
 };
 
-// Integrated, software and unidentified adapters start with the smaller arena.
+// Both profiles run the original Godot game.
 function arenaPage() {
   const quality = get("graphics").value;
   if (quality === "full") return "/index.html";
@@ -140,7 +136,7 @@ function arenaPage() {
       }
     } catch {}
   }
-  return "/laptop.html";
+  return "/index.html?graphics=laptop";
 }
 
 function receive(msg) {
@@ -167,8 +163,12 @@ function receive(msg) {
               "%"
             : "Loading arena…";
         get("retry").hidden = !status.textContent.trim();
-        if (status.textContent.trim() && !engineReady)
-          get("notice").textContent = status.textContent.trim();
+        if (status.textContent.trim() && !engineReady) {
+          const failure = status.textContent.trim();
+          get("notice").textContent = /WebGL/i.test(failure)
+            ? "The original 3D arena needs WebGL 2. Open the game in Chrome or Edge with graphics acceleration enabled."
+            : failure;
+        }
       };
       new MutationObserver(report).observe(status, {
         childList: true,

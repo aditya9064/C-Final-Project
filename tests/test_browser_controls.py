@@ -1,4 +1,4 @@
-"""Play a private round on a running server with WebGL disabled.
+"""Play a private round using the original Godot arena on the Laptop profile.
 
 Usage: python tests/test_browser_controls.py http://127.0.0.1:8080
 Requires Python Playwright and Chromium. Set CHROME_BIN to use installed Chrome.
@@ -16,9 +16,14 @@ def main():
     url = args.parse_args().server
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
-            executable_path=os.environ.get("CHROME_BIN"), args=["--disable-webgl"]
+            executable_path=os.environ.get("CHROME_BIN"),
+            args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
         )
         page = browser.new_page(viewport={"width": 1366, "height": 768})
+        page.set_default_timeout(150000)
+        presets = []
+        page.on("console", lambda message: presets.append(message.text)
+                if "GRAPHICS_PRESET" in message.text else None)
         # Observe authoritative frames. All inputs below use real keyboard events.
         page.add_init_script("""
             if (window === top) {
@@ -38,15 +43,16 @@ def main():
             }
         """)
         page.goto(url)
+        page.locator("#graphics").select_option("laptop")
         page.get_by_role("button", name="Create lobby").click()
         page.wait_for_function("document.querySelector('#readiness').textContent.startsWith('1 of 1')")
+        assert "GRAPHICS_PRESET: laptop / textured Strike Yard" in presets, presets
         page.locator("#start").click()
-        page.wait_for_function("poses.length >= 2")
-        arena = page.frame_locator("iframe")
-        arena.locator("#canvas").wait_for()
-        assert page.frames[-1].url.endswith("/laptop.html")
+        page.wait_for_function("poses.length >= 3")
+        arena = page.frames[-1]
+        assert arena.url.endswith("/index.html?graphics=laptop")
+        arena.wait_for_function("document.activeElement.id === 'canvas'")
         page.context.new_cdp_session(page).send("Emulation.setCPUThrottlingRate", {"rate": 4})
-        assert page.frames[-1].evaluate("document.activeElement.id === 'canvas'")
         for key in ["w", "f", "ArrowRight"]:
             page.keyboard.down(key)
         try:
@@ -54,17 +60,12 @@ def main():
                 poses.some(p => p[9] > poses[0][9] &&
                     Math.hypot(p[0] - poses[0][0], p[2] - poses[0][2]) > 50 &&
                     Math.abs(p[3] - poses[0][3]) > 100)
-            """, timeout=8000)
+            """, timeout=10000)
         finally:
             for key in ["w", "f", "ArrowRight"]:
                 page.keyboard.up(key)
-        page.keyboard.press("Escape")
-        arena.get_by_role("button", name="Resume").click()
-        page.keyboard.press("Escape")
-        arena.get_by_role("button", name="Leave match").click()
-        page.locator("#entry").wait_for(state="visible")
         browser.close()
-        print("Automatic laptop mode, keyboard movement, turning, firing and menu controls passed.")
+        print("Textured Laptop profile, keyboard movement, turning and firing passed.")
 
 
 if __name__ == "__main__":

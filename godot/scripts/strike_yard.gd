@@ -26,7 +26,7 @@ func _ready() -> void:
 	_pbr("soot", "factory_brick", Color("797669"), 0.57)
 	_pbr("tread", "metal", Color("564e3f"), 0.75)
 	var masonry := ShaderMaterial.new()
-	masonry.shader = preload("res://scripts/terminal_brick.gdshader")
+	masonry.shader = preload("res://scripts/terminal_brick_laptop.gdshader") if LaptopGraphics.enabled else preload("res://scripts/terminal_brick.gdshader")
 	masonry.set_shader_parameter("masonry", preload("res://textures/factory_brick/color.jpg"))
 	masonry.set_shader_parameter("mortar_normal", preload("res://textures/factory_brick/normal.jpg"))
 	masonry.set_shader_parameter("roughness_map", preload("res://textures/factory_brick/rough.jpg"))
@@ -52,11 +52,21 @@ func _ready() -> void:
 	_flat("lamp", Color("ffe5b0"), 0.42, 0, 2)
 	_flat("mark", Color("a28d58"), 0.93)
 	var road := ShaderMaterial.new()
-	road.shader = preload("res://scripts/terminal_asphalt.gdshader")
+	road.shader = preload("res://scripts/terminal_asphalt_laptop.gdshader") if LaptopGraphics.enabled else preload("res://scripts/terminal_asphalt.gdshader")
 	road.set_shader_parameter("grain", preload("res://textures/worn_asphalt/color.jpg"))
 	road.set_shader_parameter("surface_normal", preload("res://textures/worn_asphalt/normal.jpg"))
 	road.set_shader_parameter("roughness_map", preload("res://textures/worn_asphalt/rough.jpg"))
 	_mat["road"] = road
+	if LaptopGraphics.enabled:
+		for key in _mat:
+			var source = _mat[key]
+			if key != "soot" and source is StandardMaterial3D and source.uv1_world_triplanar and source.albedo_texture:
+				var finish := ShaderMaterial.new()
+				finish.shader = preload("res://scripts/yard_laptop_surface.gdshader")
+				finish.set_shader_parameter("photograph", source.albedo_texture)
+				finish.set_shader_parameter("tint", source.albedo_color)
+				finish.set_shader_parameter("tiles", source.uv1_scale.x)
+				_mat[key] = finish
 	_box(Vector3(430, 0.16, 400), Vector3(0, -0.26, 0), "ballast", 0, false)
 	_box(Vector3(BOUNDS.x + 2, 0.4, BOUNDS.y + 2), Vector3(0, -0.2, 0), "road")
 	_enclosure()
@@ -107,6 +117,9 @@ func _ready() -> void:
 	env.fog_light_color = Color("aab2b4")
 	_setup_camera()
 	_apply_preset()
+	if LaptopGraphics.enabled:
+		get_viewport().mesh_lod_threshold = 9
+		print("GRAPHICS_PRESET: laptop / textured Strike Yard")
 	# Two shadow ranges retain near detail and ground the far side of the expanded map.
 	if RenderingServer.get_current_rendering_method() == "forward_plus":
 		get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
@@ -128,21 +141,29 @@ func _batch_yard_geometry() -> void:
 	_static_boxes.clear()
 	for item in find_children("*", "MeshInstance3D", true, false):
 		var visual := item as MeshInstance3D
-		var mesh := visual.mesh as PrimitiveMesh
-		if mesh == null or visual.get_child_count() > 0 or mesh.get_surface_count() != 1:
+		var mesh := visual.mesh
+		if mesh == null or visual.get_child_count() > 0:
+			continue
+		if not LaptopGraphics.enabled and (not mesh is PrimitiveMesh or mesh.get_surface_count() != 1):
 			continue
 		var pose := local * visual.global_transform
 		var zone := Vector2i(floori(pose.origin.x / 36.0), floori(pose.origin.z / 36.0))
-		var material := visual.get_active_material(0)
-		# Transparent props retain individual draw order.
-		if material is BaseMaterial3D and material.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+		if LaptopGraphics.enabled:
+			zone = Vector2i(floori(pose.origin.x / 64.0), floori(pose.origin.z / 64.0))
+		var transparent := false
+		for i in mesh.get_surface_count():
+			var mat := visual.get_active_material(i)
+			if mat is BaseMaterial3D and mat.transparency not in [BaseMaterial3D.TRANSPARENCY_DISABLED, BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR]:
+				transparent = true
+		if transparent:
 			continue
-		var key := [material, zone, visual.cast_shadow]
-		if not groups.has(key):
-			var surface := SurfaceTool.new()
-			surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-			groups[key] = surface
-		groups[key].append_from(mesh, 0, pose)
+		for i in mesh.get_surface_count():
+			var key := [visual.get_active_material(i), zone, visual.cast_shadow]
+			if not groups.has(key):
+				var surface := SurfaceTool.new()
+				surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+				groups[key] = surface
+			groups[key].append_from(mesh, i, pose)
 		visual.free()
 	for key in groups:
 		var visual := MeshInstance3D.new()
@@ -227,6 +248,9 @@ func _engine_hall() -> void:
 		bulb.light_color = Color("ffd5a1")
 		bulb.light_energy = 0.95
 		bulb.omni_range = 7.5
+		bulb.distance_fade_enabled = LaptopGraphics.enabled
+		bulb.distance_fade_begin = 14.0
+		bulb.distance_fade_length = 4.0
 		add_child(bulb)
 	for x in [x0, x1]:
 		for offset in [-5.6, 5.6]:
@@ -402,6 +426,7 @@ func _sign(text: String, at: Vector3, yaw: float, height: float) -> void:
 
 func _prop(scene: PackedScene, at: Vector3, yaw: float) -> void:
 	var prop := scene.instantiate() as Node3D
+	LaptopGraphics.apply_model(prop, scene.resource_path)
 	prop.position = at
 	prop.rotation.y = yaw
 	add_child(prop)
