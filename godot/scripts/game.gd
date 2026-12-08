@@ -278,6 +278,7 @@ func _process(delta: float) -> void:
 		return
 	if LaptopGraphics.enabled and controls_active:
 		$Arena.sample_laptop_frame()
+		session.state.frame_p95_ms = $Arena.laptop_frame_p95
 	var target_fov := 49.0 if aiming else (85.0 if sprinting else 77.0)
 	camera.fov = lerpf(camera.fov, target_fov, 1.0 - exp(-delta * 16.0))
 	recoil = move_toward(recoil, 0.0, delta * (0.12 if trigger_held else 0.22))
@@ -299,6 +300,8 @@ func _process(delta: float) -> void:
 		last_feet = feet
 		recoil = 0.0
 		stride_phase = 0.0
+	elif web_mode and session.prediction.body == camera_body:
+		camera.position = session.prediction.render_position(Engine.get_physics_interpolation_fraction(), delta) + eye
 	elif camera_host:
 		camera.position = camera_tick_start.lerp(feet, Engine.get_physics_interpolation_fraction()) + eye
 	else:

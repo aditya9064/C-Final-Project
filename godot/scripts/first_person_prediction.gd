@@ -7,6 +7,8 @@ var collider := CollisionShape3D.new()
 var capsule := CapsuleShape3D.new()
 var headroom := PhysicsShapeQueryParameters3D.new()
 var history: Array = []
+var previous_tick_position := Vector3.ZERO
+var camera_correction := Vector3.ZERO
 var vertical_speed := 0.0
 var grounded := true
 var crouching := false
@@ -18,6 +20,8 @@ var reloading := false
 
 func attach(actor: CharacterBody3D) -> void:
 	body = actor
+	previous_tick_position = actor.position
+	camera_correction = Vector3.ZERO
 	capsule.radius = 0.30
 	capsule.height = 1.8
 	collider.shape = capsule
@@ -41,30 +45,56 @@ func detach() -> void:
 
 func reconcile(player: Dictionary, acknowledged: int) -> void:
 	var alive: bool = player.health > 0
-	if not alive or not was_alive or body.position.distance_squared_to(player.position) > 36:
+	var before := body.position
+	var reset_pose := not alive or not was_alive or before.distance_squared_to(player.position) > 36
+	if reset_pose:
 		history.clear()
 		last_fire = -1000
+	var movement_confirmed := false
 	while not history.is_empty() and history.front().seq <= acknowledged:
 		var sample: Dictionary = history.pop_front()
 		if sample.seq == acknowledged:
+			# Snapshots encode centimetres and millimetres/second. If the server
+			# confirms this step, later inputs already ran from the correct pose.
+			var difference: Vector3 = (sample.position - player.position).abs()
+			movement_confirmed = difference[difference.max_axis_index()] <= 0.00501 \
+				and absf(sample.vertical_speed - player.vertical_speed) <= 0.00051 \
+				and sample.grounded == player.grounded and sample.crouching == player.crouching
 			var elapsed := float(Time.get_ticks_msec() - int(sample.sent_ms))
 			input_ack_ms = elapsed if input_ack_ms < 0 else lerpf(input_ack_ms, elapsed, 0.2)
-	body.position = player.position
-	vertical_speed = player.vertical_speed
-	grounded = player.grounded
-	if crouching != player.crouching:
-		set_stance(player.crouching)
+	if not movement_confirmed:
+		body.position = player.position
+		vertical_speed = player.vertical_speed
+		grounded = player.grounded
+		if crouching != player.crouching:
+			set_stance(player.crouching)
 	predicted_ammo = player.ammo
 	reloading = player.reloading
 	for sample in history:
 		if sample.input[5] and predicted_ammo < player.max_ammo:
 			reloading = true
-		move(sample.input)
+		if not movement_confirmed:
+			move(sample.input)
+			_record_pose(sample)
 		if sample.shot:
 			predicted_ammo -= 1
+	var correction := body.position - before
+	if reset_pose or correction.length_squared() > 1.0:
+		previous_tick_position = body.position
+		camera_correction = Vector3.ZERO
+	else:
+		# Keep the rendered path continuous through small authoritative corrections.
+		# The collision body already occupies the corrected position.
+		previous_tick_position += correction
+		camera_correction = (camera_correction - correction).limit_length(0.35)
 	was_alive = alive
 
+func render_position(fraction: float, delta: float) -> Vector3:
+	camera_correction *= exp(-delta * 15.0)
+	return previous_tick_position.lerp(body.position, fraction) + camera_correction
+
 func apply(seq: int, input: Array, player: Dictionary) -> bool:
+	previous_tick_position = body.position
 	if not was_alive or history.size() >= MAX_HISTORY:
 		return false
 	var now := Time.get_ticks_msec()
@@ -74,9 +104,17 @@ func apply(seq: int, input: Array, player: Dictionary) -> bool:
 	if shot:
 		last_fire = now
 		predicted_ammo -= 1
-	history.append({"seq":seq, "input":input, "shot":shot, "sent_ms":now})
+	var sample := {"seq":seq, "input":input, "shot":shot, "sent_ms":now}
 	move(input)
+	_record_pose(sample)
+	history.append(sample)
 	return shot
+
+func _record_pose(sample: Dictionary) -> void:
+	sample.position = body.position
+	sample.vertical_speed = vertical_speed
+	sample.grounded = grounded
+	sample.crouching = crouching
 
 func set_stance(low: bool) -> void:
 	crouching = low

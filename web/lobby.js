@@ -104,14 +104,16 @@ window.fireteamBridge = {
   },
   drain() {
     if (!pending.length && !pendingFrame) return "";
-    const messages = pending;
+    const messages = pending.map((message) => JSON.stringify(message));
     pending = [];
     if (pendingFrame) messages.push(pendingFrame);
     pendingFrame = null;
-    return JSON.stringify(messages);
+    return "[" + messages.join(",") + "]";
   },
   send(raw) {
-    return send(JSON.parse(raw));
+    if (socket?.readyState !== WebSocket.OPEN) return false;
+    socket.send(raw);
+    return true;
   },
   leave() {
     setTimeout(() => reset(), 0);
@@ -139,7 +141,8 @@ function arenaPage() {
   return "/index.html?graphics=laptop";
 }
 
-function receive(msg) {
+function receive(raw) {
+  const msg = JSON.parse(raw);
   if (msg.type === "seat") {
     seat = msg;
     get("inviteCode").textContent = msg.code;
@@ -186,7 +189,7 @@ function receive(msg) {
   }
   if (msg.type === "notice") get("notice").textContent = msg.message;
   if (msg.type === "frame") {
-    pendingFrame = msg;
+    pendingFrame = raw;
     if (!inRound && msg.phase !== 0) {
       inRound = true;
       renderRoster();
@@ -244,7 +247,7 @@ entry.addEventListener("submit", (e) => {
   socket = ws;
   ws.onopen = () => send({ type, team, tag: playerTag, code: roomCode });
   ws.onmessage = (event) => {
-    if (socket === ws) receive(JSON.parse(event.data));
+    if (socket === ws) receive(event.data);
   };
   ws.onclose = (event) => {
     if (socket === ws)

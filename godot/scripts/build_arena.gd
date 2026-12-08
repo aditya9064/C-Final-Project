@@ -51,7 +51,10 @@ extends Node3D
 const LaptopGraphics := preload("res://scripts/laptop_graphics.gd")
 var laptop_height := 600.0
 var laptop_sample_start := 0
-var laptop_frames := 0
+var laptop_frame_times := PackedInt32Array()
+var laptop_last_frame := 0
+var laptop_fast_windows := 0
+var laptop_frame_p95 := 0
 
 const PLAYER_HEIGHT := 1.80
 const STAND_EYE := 1.63
@@ -1281,25 +1284,40 @@ func _size_game_render() -> void:
 # avoids oscillating between internal resolutions on a borderline device.
 func sample_laptop_frame() -> void:
 	var now := Time.get_ticks_msec()
-	if laptop_sample_start == 0 or now - laptop_sample_start > 4000:
+	if laptop_last_frame == 0 or now - laptop_last_frame > 1000:
 		laptop_sample_start = now
-		laptop_frames = 0
+		laptop_last_frame = now
+		laptop_fast_windows = 0
+		laptop_frame_times.clear()
 		return
-	laptop_frames += 1
+	laptop_frame_times.append(now - laptop_last_frame)
+	laptop_last_frame = now
 	var elapsed := now - laptop_sample_start
 	if elapsed < 1500:
 		return
-	var ms := float(elapsed) / laptop_frames
+	laptop_frame_times.sort()
+	laptop_frame_p95 = laptop_frame_times[ceili(0.95 * laptop_frame_times.size()) - 1]
+	var mean := float(elapsed) / laptop_frame_times.size()
 	var next := laptop_height
-	if ms > 35:
-		next = maxf(400, laptop_height - 80)
-	elif ms < 25:
-		next = minf(720, laptop_height + 40)
+	# At 40 FPS a frame takes 25 ms. Reduce pixel cost before aiming feels choppy.
+	# Keep the smallest resolution for machines with sustained, much slower frames.
+	if mean >= 22 or (mean >= 19 and laptop_frame_p95 >= 32):
+		var floor_height := 400.0 if mean > 35 else 480.0
+		if laptop_height > floor_height:
+			next = maxf(floor_height, laptop_height - (80 if mean > 35 else 40))
+		laptop_fast_windows = 0
+	elif mean < 17.5 and laptop_frame_p95 <= 20:
+		laptop_fast_windows += 1
+		if laptop_fast_windows >= 4:
+			next = minf(720, laptop_height + 40)
+			laptop_fast_windows = 0
+	else:
+		laptop_fast_windows = 0
 	if next != laptop_height:
 		laptop_height = next
 		_size_game_render()
 	laptop_sample_start = now
-	laptop_frames = 0
+	laptop_frame_times.clear()
 
 # =============================================================================
 # 13. Cameras, screenshot capture and benchmark

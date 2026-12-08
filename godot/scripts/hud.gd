@@ -394,7 +394,10 @@ func update_state(state: Dictionary, controls_active: bool) -> void:
 	if network_stats.visible:
 		var ack := float(state.get("input_ack_ms", -1))
 		var timing := "%d ms" % roundi(ack) if ack >= 0 else "waiting"
-		network_stats.text = "%d FPS    ·    Input acknowledgment %s\n%s" % [Engine.get_frames_per_second(), timing, browser_graphics]
+		var pacing := ""
+		if state.get("frame_p95_ms", 0) > 0:
+			pacing = "    ·    95%% of frames ≤ %d ms" % state.frame_p95_ms
+		network_stats.text = "%d FPS%s    ·    Input acknowledgment %s\n%s" % [Engine.get_frames_per_second(), pacing, timing, browser_graphics]
 	if state.get("team_mode", false):
 		var humans := 0
 		for i in state.players.size():

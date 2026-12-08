@@ -29,7 +29,46 @@ func _check(condition: bool, message: String) -> void:
 		push_error(message)
 
 
+func _check_prediction_correction() -> void:
+	var body := CharacterBody3D.new()
+	root.add_child(body)
+	var prediction := preload("res://scripts/first_person_prediction.gd").new()
+	prediction.attach(body)
+	var player := {"health":100, "ammo":30, "max_ammo":30, "reloading":false,
+		"position":Vector3.ZERO, "grounded":true, "vertical_speed":0.0, "crouching":false}
+	prediction.reconcile(player, 0)
+	var forward := [0.0, 1.0, 0.0, 0.0, false, false, false, false, false, false]
+	for seq in range(1, 9):
+		prediction.apply(seq, forward, player)
+	var confirmed: Dictionary = prediction.history[2]
+	player.position = confirmed.position + Vector3.RIGHT * 0.004
+	player.grounded = confirmed.grounded
+	player.vertical_speed = confirmed.vertical_speed
+	var endpoint := body.position
+	prediction.reconcile(player, 3)
+	_check(body.position.is_equal_approx(endpoint) and prediction.history.size() == 5,
+		"A rounded confirmation should preserve the already predicted path")
+	var view_before := prediction.render_position(0.5, 0.0)
+	player.position = prediction.history[0].position + Vector3.RIGHT * 0.18
+	player.vertical_speed = prediction.history[0].vertical_speed
+	prediction.reconcile(player, 4)
+	_check(is_equal_approx(body.position.x, endpoint.x + 0.18) and prediction.history.size() == 4,
+		"A genuine server correction must reposition the predicted collision body")
+	_check(prediction.render_position(0.5, 0.0).is_equal_approx(view_before),
+		"A small correction must keep the first-person camera continuous")
+	_check(absf(prediction.render_position(1.0, 0.4).x - body.position.x) < 0.001,
+		"The view must settle onto the authoritative path")
+	player.position = Vector3(10, 5, 10)
+	prediction.reconcile(player, 8)
+	_check(prediction.render_position(0.0, 0.0).is_equal_approx(player.position),
+		"A teleport must immediately reset the view")
+	prediction.detach()
+	prediction.collider.free()
+	body.free()
+
+
 func _run() -> void:
+	_check_prediction_correction()
 	var visual_session := VisualSession.new()
 	root.add_child(visual_session)
 	var visual_combat = load("res://scripts/combat.gd").new()
