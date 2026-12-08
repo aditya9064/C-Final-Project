@@ -229,10 +229,7 @@ func _build_matchbar(root: Control) -> void:
 	identity_label = _label("", 12, MatchStyle.PAPER)
 	identity_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(identity_label)
-	root.add_child(roster_panel)
-	roster_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	roster_panel.offset_top = 106
-	roster_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	roster_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	roster_panel.add_theme_stylebox_override("panel", _panel())
 	var columns := HBoxContainer.new()
 	columns.add_theme_constant_override("separation", 32)
@@ -256,6 +253,7 @@ func _build_matchbar(root: Control) -> void:
 	col.add_child(capture_hint)
 	result_label = _label("",15,MatchStyle.ACCENT)
 	col.add_child(result_label)
+	col.add_child(roster_panel)
 
 func _build_health(root: Control) -> void:
 	var panel := PanelContainer.new()
