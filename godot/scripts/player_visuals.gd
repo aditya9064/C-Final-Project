@@ -18,6 +18,26 @@ const SHOT_VISUAL_RANGE := 300.0
 const VIEWMODEL_HIP := Vector3(0.23, -0.22, -0.38)
 const VIEWMODEL_ADS := Vector3(-0.058, 0.006, -0.38)
 
+# --- directional locomotion -------------------------------------------
+# Ground speed each clip actually implies, measured from the rig by
+# godot/tests/anim_metrics.gd: during stance the planted foot travels
+# backward relative to the pelvis at exactly this rate. Playing a clip at
+# 1.0 while the body translates at Player::kDefaultMoveSpeed (5.0 m/s) is
+# what makes the feet skate -- jog alone slips 3.40 m/s.
+const CLIP_GROUND_SPEED := {"walk": 0.95, "jog": 1.60, "run": 2.64}
+# Speed thresholds that pick the clip, in m/s.
+const WALK_MAX_SPEED := 1.8
+const JOG_MAX_SPEED := 3.5
+# Playback is scaled to match real ground speed, but clamped so a clip never
+# becomes a slideshow or a blur when speed is far from its natural rate.
+const MIN_SPEED_SCALE := 0.6
+const MAX_SPEED_SCALE := 1.8
+# Velocity smoothing, seconds. Snapshots arrive in steps, so raw deltas are
+# too noisy to pick a facing from.
+const VELOCITY_SMOOTHING := 0.12
+# Below this the soldier is treated as stationary and keeps facing his aim.
+const MOVING_SPEED_EPSILON := 0.35
+
 var soldiers: Array[Node3D] = []
 var soldier_animations: Array[AnimationPlayer] = []
 var last_positions: Array[Vector3] = []
@@ -37,6 +57,22 @@ var animation_player: AnimationPlayer
 var view_camera: Camera3D
 var viewmodel_skeleton: Skeleton3D
 var muzzle_bone := -1
+# --- directional locomotion state, one entry per soldier ---------------
+var velocities: Array[Vector3] = []
+var aim_yaws: Array[float] = []
+var upper_body: Array[Node] = []
+var was_alive: Array[bool] = []
+var dying: Array[bool] = []
+var previous_authoritative: Array[Vector3] = []
+var has_authoritative: Array[bool] = []
+# Last speed seen while genuinely moving. Snapshots arrive in steps, so the
+# measured speed dips to zero between them; holding it keeps the clip tier
+# and playback rate steady instead of flickering back to idle.
+var held_speeds: Array[float] = []
+# Yaw of the node the soldier positions are expressed under. The visual yaw
+# convention is (-player.yaw + this), so a movement direction has to carry
+# the same offset to be comparable with aim_yaws.
+var parent_yaws: Array[float] = []
 
 
 func setup(session: Node3D, camera: Camera3D) -> bool:
@@ -73,6 +109,23 @@ func setup(session: Node3D, camera: Camera3D) -> bool:
 		var player := soldier.find_children("*", "AnimationPlayer", true, false)[0] as AnimationPlayer
 		soldier_animations.append(player)
 		player.play("idle")
+		velocities.append(Vector3.ZERO)
+		aim_yaws.append(0.0)
+		was_alive.append(true)
+		dying.append(false)
+		previous_authoritative.append(Vector3.ZERO)
+		has_authoritative.append(false)
+		held_speeds.append(0.0)
+		parent_yaws.append(0.0)
+		# Torso counter-rotation, so the legs can point along travel while the
+		# chest and weapon keep facing the aim.
+		var skeletons := soldier.find_children("*", "Skeleton3D", true, false)
+		if skeletons.is_empty():
+			return false
+		var modifier: Node = load("res://scripts/upper_body_aim.gd").new()
+		modifier.name = "UpperBodyAim"
+		skeletons[0].add_child(modifier)
+		upper_body.append(modifier)
 
 	viewmodel = _make_viewmodel()
 	if viewmodel == null:
@@ -137,6 +190,8 @@ func _update_soldiers(state: Dictionary, delta: float) -> void:
 				motion_remaining[index] = 0.0
 			visual_targets[index] = target
 			visual_yaws[index] = yaw
+			aim_yaws[index] = yaw
+			parent_yaws[index] = (body.get_parent() as Node3D).global_rotation.y
 			if not has_position[index]:
 				last_positions[index] = position
 				has_position[index] = true
@@ -148,10 +203,117 @@ func _update_soldiers(state: Dictionary, delta: float) -> void:
 					motion_remaining[index] = MOTION_HOLD_SECONDS
 				else:
 					motion_remaining[index] = maxf(0.0, motion_remaining[index] - delta)
-		var clip := "aim_idle" if combat_remaining[index] > 0.0 else ("jog" if motion_remaining[index] > 0.0 else "idle")
-		var playing_action := soldier_animations[index].is_playing() and soldier_animations[index].current_animation in ["fire", "reload"]
-		if not playing_action and soldier_animations[index].current_animation != clip:
-			soldier_animations[index].play(clip, 0.12)
+		_drive_locomotion(index, state, delta)
+
+
+## Chooses the clip, the facing of the legs and the playback rate for one
+## soldier. Everything here is derived from state the snapshot already
+## replicates, so host, client and web clients stay identical.
+func _drive_locomotion(index: int, state: Dictionary, delta: float) -> void:
+	var animation: AnimationPlayer = soldier_animations[index]
+	var player: Dictionary = state.players[index]
+	var alive: bool = state.active and player.id == index + 1 and player.health > 0
+
+	# --- death ---------------------------------------------------------
+	# The rig ships a 2.375s death clip that nothing ever played, so an
+	# eliminated soldier used to stand in idle until he respawned.
+	if was_alive[index] and not alive and state.active and player.id == index + 1:
+		dying[index] = true
+		animation.play("death", 0.15)
+		animation.speed_scale = 1.0
+		upper_body[index].twist = 0.0
+	elif alive and not was_alive[index]:
+		# Respawned: drop the death pose immediately.
+		dying[index] = false
+		animation.speed_scale = 1.0
+	was_alive[index] = alive
+	if dying[index]:
+		# Hold the final frame rather than snapping back to idle.
+		if not animation.is_playing():
+			animation.play("death")
+			animation.seek(animation.get_animation("death").length, true)
+			animation.pause()
+		return
+
+	# --- velocity, in world space, from the replicated positions --------
+	var speed := 0.0
+	var move_yaw := aim_yaws[index]
+	if alive:
+		var weight := 1.0 - exp(-maxf(delta, 0.0) / VELOCITY_SMOOTHING)
+		var instant := Vector3.ZERO
+		var current: Vector3 = player.position
+		if has_authoritative[index] and delta > 0.0:
+			instant = (current - previous_authoritative[index]) / delta
+			instant.y = 0.0
+		previous_authoritative[index] = current
+		has_authoritative[index] = true
+		velocities[index] = velocities[index].lerp(instant, weight)
+		speed = velocities[index].length()
+		if speed > MOVING_SPEED_EPSILON:
+			move_yaw = atan2(-velocities[index].x, -velocities[index].z) + parent_yaws[index]
+			held_speeds[index] = speed
+	else:
+		velocities[index] = Vector3.ZERO
+		has_authoritative[index] = false
+		held_speeds[index] = 0.0
+
+	var moving: bool = motion_remaining[index] > 0.0
+	var directional: bool = moving and speed > MOVING_SPEED_EPSILON
+	# Fall back to the held speed across snapshot gaps.
+	var locomotion_speed: float = maxf(speed, held_speeds[index])
+
+	# --- which way do the legs point? -----------------------------------
+	# Within a quarter turn of the aim the legs simply follow travel. Beyond
+	# it, pointing the legs backward and playing the cycle in REVERSE reads as
+	# a backpedal, which is what a human does -- and keeps the torso twist
+	# inside the ~50 degrees a spine can actually manage.
+	var leg_yaw: float = aim_yaws[index]
+	var reverse := false
+	if directional:
+		var relative := wrapf(move_yaw - aim_yaws[index], -PI, PI)
+		if absf(relative) > PI * 0.5:
+			# Rear half: point the legs along the REVERSE of travel and run the
+			# cycle backward. That reads as a backpedal and keeps the required
+			# torso twist small, instead of asking for an impossible half turn.
+			relative = wrapf(relative + PI, -PI, PI)
+			reverse = true
+		# The legs may only lead the aim by as much as the spine can twist
+		# back. Without this the torso cannot recover the full offset and the
+		# WEAPON ends up pointing wide of where the player is actually aiming
+		# -- trading a visual slide for a much worse aiming bug.
+		var limit: float = upper_body[index].MAX_TWIST
+		relative = clampf(relative, -limit, limit)
+		leg_yaw = wrapf(aim_yaws[index] + relative, -PI, PI)
+	visual_yaws[index] = leg_yaw
+	# Legs + twist always resolve back to the aim, so the gun stays on target.
+	upper_body[index].twist = wrapf(aim_yaws[index] - leg_yaw, -PI, PI) if directional else 0.0
+	upper_body[index].advance(delta)
+
+	# --- clip + playback rate -------------------------------------------
+	var clip := "idle"
+	if moving:
+		if locomotion_speed < WALK_MAX_SPEED:
+			clip = "walk"
+		elif locomotion_speed < JOG_MAX_SPEED:
+			clip = "jog"
+		else:
+			clip = "run"
+	elif combat_remaining[index] > 0.0:
+		clip = "aim_idle"
+
+	var playing_action: bool = animation.is_playing() and animation.current_animation in ["fire", "reload"]
+	if playing_action:
+		return
+	if moving:
+		# Match the cycle to real ground speed; this is what stops the feet
+		# skating. Negative scale walks the cycle backward for a backpedal.
+		var natural: float = CLIP_GROUND_SPEED[clip]
+		var scale := clampf(locomotion_speed / natural, MIN_SPEED_SCALE, MAX_SPEED_SCALE)
+		animation.speed_scale = -scale if reverse else scale
+	else:
+		animation.speed_scale = 1.0
+	if animation.current_animation != clip:
+		animation.play(clip, 0.12)
 
 
 func _process(delta: float) -> void:
