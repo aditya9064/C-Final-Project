@@ -74,18 +74,11 @@ var hit_marker := 0.0
 var hurt_flash := 0.0
 var last_shot_text := ""
 
-# TEMP DEBUG: why a click didn't fire. Remove once the bug is found.
-var click_event_down := false    # left button seen through _input()
-var time_since_fired := 0.0      # seconds since the rifle last fired
-var debug_text := ""
-var debug_timer := 0.0           # how long debug_text stays on screen
-
 # HUD
 var hud_status: Label
 var hud_shot: Label
 var hud_center: Label
 var hud_help: Label
-var hud_debug: Label
 var hud_ammo: Label
 var crosshair: Control           # crosshair.gd
 var flash_rect: ColorRect
@@ -386,12 +379,10 @@ func _make_route() -> PackedVector2Array:
 
 # ---------- Input ----------
 
-# TEMP DEBUG: _input() sees the click before anything else can eat it,
-# so we can tell "the click never arrived" apart from "it arrived but
-# the gun didn't fire".
+# _input() sees the click before anything else can eat it, so a quick
+# click is never lost: it's queued and fired as soon as the gun is ready.
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		click_event_down = event.pressed
 		if event.pressed and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			shot_queued = true
 
@@ -445,8 +436,6 @@ func _physics_process(delta: float) -> void:
 	# --- Shooting (C++ hit detection) ---
 	var mouse_captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	var button_held := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
-	time_since_fired += delta
-	var fired := false
 	# A quick click while the gun was still cooling down is remembered
 	# (shot_queued) and fired as soon as the gun is ready, instead of lost.
 	if combat.is_player_reloading():
@@ -456,11 +445,8 @@ func _physics_process(delta: float) -> void:
 		var aim := -camera.global_transform.basis.z
 		var result: Dictionary = combat.player_fire(eye, aim)
 		if result["fired"]:
-			fired = true
 			shot_queued = false
-			time_since_fired = 0.0
 			_on_player_shot(result)
-	_debug_click(alive, mouse_captured, button_held, fired)
 
 	# --- Bots move, look and shoot (C++) ---
 	combat.step(delta)
@@ -483,32 +469,6 @@ func _physics_process(delta: float) -> void:
 	last_player_health = health
 
 	_update_bots()
-
-
-# TEMP DEBUG: if you're clicking and the gun hasn't fired for longer than
-# a normal cooldown (0.25 s), show which check stopped it.
-func _debug_click(alive: bool, captured: bool, held: bool, fired: bool) -> void:
-	if not (held or click_event_down) or fired or time_since_fired < 0.4:
-		return
-	var reason := ""
-	if not held:
-		reason = "button not seen as held (event says down)"
-	elif not click_event_down:
-		reason = "event says button is up but Input says held"
-	elif not captured:
-		reason = "mouse not captured"
-	elif not alive:
-		reason = "C++ says you are dead (HP %d)" % combat.get_player_health()
-	elif combat.is_player_reloading() or combat.get_player_ammo() <= 0:
-		return   # reloading is normal, not a bug
-	else:
-		reason = "rifle cooldown not finishing"
-	var text := "NOT FIRING: %s  (%.1f s since last shot, HP %d)" % [
-			reason, time_since_fired, combat.get_player_health()]
-	if text != debug_text or debug_timer < 1.5:
-		print("PLAY DEBUG: " + text)
-	debug_text = text
-	debug_timer = 2.0
 
 
 func _update_crouch() -> void:
@@ -639,8 +599,6 @@ func _build_hud() -> void:
 
 	hud_status = _make_label(layer, 26, Vector2(16, 10))
 	hud_shot = _make_label(layer, 24, Vector2(16, 48))
-	hud_debug = _make_label(layer, 22, Vector2(16, 84))   # TEMP DEBUG
-	hud_debug.modulate = Color(1, 0.5, 1)
 	# Bottom-left help line.
 	hud_help = _make_label(layer, 18, Vector2.ZERO)
 	_pin(hud_help, Vector2(0, 1), Vector2(0, 1), Vector2(16, -40), Vector2(900, -10))
@@ -690,8 +648,6 @@ func _process(delta: float) -> void:
 		return
 	if hit_marker > 0.0: hit_marker -= delta
 	if hurt_flash > 0.0: hurt_flash -= delta
-	if debug_timer > 0.0: debug_timer -= delta
-	hud_debug.text = debug_text if debug_timer > 0.0 else ""
 
 	var walking := Vector2(player.velocity.x, player.velocity.z).length() > 0.5
 	crosshair.moving = walking and player.is_on_floor()
