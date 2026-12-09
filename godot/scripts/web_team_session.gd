@@ -35,6 +35,7 @@ func _ready() -> void:
 			"health": 0, "max_health": 100, "shield": 0, "max_shield": 100,
 			"ammo": 0, "max_ammo": 30, "reloading": false, "shots_fired": 0,
 			"crouching": false, "damage_dealt": 0, "controller": 0, "respawn_remaining": 0.0,
+			"knife_out": false,
 		})
 		grenades.append({"active": false, "position": Vector3.ZERO})
 	state = {
@@ -153,12 +154,18 @@ func stop_game() -> void:
 
 
 func set_input(x: float, z: float, yaw: float, pitch: float, fire: bool,
-		reload: bool, grenade: bool, crouch: bool, jump: bool, sprint: bool = false) -> bool:
-	var input := [x, z, yaw, pitch, fire, reload, grenade, crouch, jump, sprint]
+		reload: bool, grenade: bool, crouch: bool, jump: bool, sprint: bool = false,
+		switch_weapon: bool = false) -> bool:
+	var input := [x, z, yaw, pitch, fire, reload, grenade, crouch, jump, sprint, switch_weapon]
 	sequence += 1
 	if not _send({"type":"input", "seq":sequence, "input":input}):
 		return false
-	if prediction.body != null and seat > 0 and prediction.apply(sequence, input, state.players[seat-1]):
+	var predicted := input
+	if seat > 0 and state.players[seat-1].knife_out:
+		# A knife swing is not a gunshot, so do not predict a rifle shot for it.
+		predicted = input.duplicate()
+		predicted[4] = false
+	if prediction.body != null and seat > 0 and prediction.apply(sequence, predicted, state.players[seat-1]):
 		var pose: Dictionary = state.players[seat-1].duplicate()
 		pose.position = prediction.body.position
 		pose.yaw = yaw
@@ -271,6 +278,7 @@ func _physics_process(_delta: float) -> void:
 			p.ammo = int(v[7])
 			p.crouching = bool(int(v[8]) & 1)
 			p.reloading = bool(int(v[8]) & 2)
+			p.knife_out = bool(int(v[8]) & 4)
 			p.shots_fired = int(v[9])
 			p.damage_dealt = int(v[10])
 			p.respawn_remaining = v[11] * 0.1

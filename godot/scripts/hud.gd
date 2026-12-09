@@ -8,10 +8,29 @@ const SquadMap := preload("res://scripts/squad_map.gd")
 const TEAL := Color("#64d6d0")
 const ORANGE := Color("ff8b29")
 const PANEL_BG := Color(0.07, 0.08, 0.09, 0.72)
+# The health bar fades from the team colour to amber and then red as health drops.
+const HEALTH_WARNING := Color("#ffc23d")
+const HEALTH_DANGER := Color("#ff4b3e")
+# The pale "damage taken" trail waits a moment, then slides down to the real health.
+const TRAIL_COLOR := Color(1.0, 0.86, 0.78, 0.9)
+const TRAIL_HOLD_SECONDS := 0.4
+const TRAIL_DRAIN_PER_SECOND := 0.6
+# Below this much health the bar pulses to warn the player.
+const LOW_HEALTH := 0.3
+const PULSE_SPEED := 6.0
 const PHASE_NAMES := ["LOBBY / WAITING", "IN GAME", "MATCH OVER"]
 
 var health_bar: ProgressBar
 var health_label: Label
+var health_fill: StyleBoxFlat
+var team_accent := TEAL
+var health_trail: ProgressBar
+var trail_hold := 0.0
+var shield_trail: ProgressBar
+var shield_hold := 0.0
+var trail_player_id := 0
+var low_health := false
+var pulse_clock := 0.0
 var shield_bar: ProgressBar
 var shield_label: Label
 var team_label: Label
@@ -23,6 +42,7 @@ var respawn_countdown: Label
 var respawn_notice_time := 0.0
 var crosshair: Control
 var ammo_label: Label
+var weapon_label: Label
 var damage_indicator: Label
 var hit_indicator: Label
 var shield_sound := AudioStreamPlayer.new()
@@ -120,6 +140,8 @@ func _process(delta: float) -> void:
 	hit_time = maxf(0.0, hit_time - delta)
 	hit_indicator.visible = hit_time > 0.0
 	hit_cross.visible = hit_time > 0.70 and crosshair.visible
+	_update_trail(delta)
+	_update_pulse(delta)
 	health_tint.modulate.a = minf(0.60, damage_time)
 	feed_time = maxf(0.0,feed_time-delta)
 	feed.visible = feed_time > 0.0
@@ -289,6 +311,55 @@ func _build_health(root: Control) -> void:
 		else:
 			shield_bar=bar
 			shield_label=value
+	health_trail = _make_trail(health_bar)
+	shield_trail = _make_trail(shield_bar)
+
+
+# A second bar drawn behind the real one. It takes over the background, so
+# the space between the real health and the trail shows the trail colour.
+func _make_trail(bar: ProgressBar) -> ProgressBar:
+	var trail := ProgressBar.new()
+	trail.show_percentage = false
+	trail.show_behind_parent = true
+	trail.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	trail.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	trail.add_theme_stylebox_override("background", bar.get_theme_stylebox("background"))
+	trail.add_theme_stylebox_override("fill", MatchStyle.panel(TRAIL_COLOR, Color.TRANSPARENT, 0))
+	bar.add_theme_stylebox_override("background", StyleBoxEmpty.new())
+	bar.add_child(trail)
+	return trail
+
+
+func _update_pulse(delta: float) -> void:
+	if not low_health:
+		pulse_clock = 0.0
+		health_bar.modulate = Color.WHITE
+		health_label.modulate = Color.WHITE
+		return
+	pulse_clock += delta
+	# Goes smoothly between 0 and 1 a few times a second.
+	var beat := 0.5 + 0.5 * sin(pulse_clock * PULSE_SPEED)
+	var glow := Color(1.0 + 0.6 * beat, 1.0, 1.0, 0.65 + 0.35 * beat)
+	health_bar.modulate = glow
+	health_label.modulate = glow
+
+
+func _update_trail(delta: float) -> void:
+	trail_hold = _drain(health_bar, health_trail, trail_hold, delta)
+	shield_hold = _drain(shield_bar, shield_trail, shield_hold, delta)
+
+
+# Moves one trail toward its bar and returns how much hold time is left.
+func _drain(bar: ProgressBar, trail: ProgressBar, hold: float, delta: float) -> float:
+	if trail.value <= bar.value:
+		# Healing, recharging or respawning: the trail just follows the bar up.
+		trail.value = bar.value
+		return 0.0
+	if hold > 0.0:
+		return hold - delta
+	var step := trail.max_value * TRAIL_DRAIN_PER_SECOND * delta
+	trail.value = maxf(trail.value - step, bar.value)
+	return 0.0
 
 func _build_ammo(root: Control) -> void:
 	var panel := PanelContainer.new()
@@ -302,9 +373,21 @@ func _build_ammo(root: Control) -> void:
 	panel.add_theme_stylebox_override("panel",_panel())
 	var col := VBoxContainer.new()
 	panel.add_child(col)
-	col.add_child(_label("CARBINE   /   AUTO",11,MatchStyle.ACCENT))
+	weapon_label = _label("CARBINE   /   AUTO",11,MatchStyle.ACCENT)
+	col.add_child(weapon_label)
 	ammo_label = _label("",24,MatchStyle.PAPER)
 	col.add_child(ammo_label)
+
+
+# Colour for the health bar. fraction is health / max health (0 to 1).
+# Above 60% it stays the team colour, down to 30% it turns amber,
+# and below that it turns red.
+static func health_color(fraction: float, accent: Color) -> Color:
+	if fraction >= 0.6:
+		return accent
+	if fraction >= 0.3:
+		return accent.lerp(HEALTH_WARNING, (0.6 - fraction) / 0.3)
+	return HEALTH_WARNING.lerp(HEALTH_DANGER, (0.3 - maxf(fraction, 0.0)) / 0.3)
 
 
 func update_state(state: Dictionary, controls_active: bool) -> void:
@@ -375,13 +458,36 @@ func update_state(state: Dictionary, controls_active: bool) -> void:
 		fill.bg_color = accent
 		fill.set_corner_radius_all(3)
 		health_bar.add_theme_stylebox_override("fill", fill)
+		health_fill = fill
+		team_accent = accent
+	health_fill.bg_color = health_color(float(player.health) / maxf(float(player.max_health), 1.0), team_accent)
 	health_bar.max_value = player.max_health
+	health_trail.max_value = player.max_health
+	if player.health < health_bar.value and trail_player_id == player_id:
+		# Just took damage: keep the old health showing for a moment.
+		trail_hold = TRAIL_HOLD_SECONDS
+	elif trail_player_id != player_id:
+		health_trail.value = player.health
 	health_bar.value = player.health
+	var health_fraction := float(player.health) / maxf(float(player.max_health), 1.0)
+	low_health = player.health > 0 and health_fraction < LOW_HEALTH
 	health_label.text = str(player.health)
 	shield_bar.max_value = player.max_shield
+	shield_trail.max_value = player.max_shield
+	if player.shield < shield_bar.value and trail_player_id == player_id:
+		shield_hold = TRAIL_HOLD_SECONDS
+	elif trail_player_id != player_id:
+		shield_trail.value = player.shield
 	shield_bar.value = player.shield
+	trail_player_id = player_id
 	shield_label.text = str(player.shield)
 	ammo_label.text = "RELOADING" if player.reloading else "%d / %d" % [player.ammo, player.max_ammo]
+	# The knife has no ammo, so show its name instead of the rifle's count.
+	if player.get("knife_out", false):
+		weapon_label.text = "MELEE   /   K TO SWAP"
+		ammo_label.text = "KNIFE"
+	else:
+		weapon_label.text = "CARBINE   /   AUTO"
 	map.show_squad(state)
 	score_mode.text = "TEAM DEATHMATCH   /   FIRST TO 75" if state.get("team_mode",false) else "COURTYARD   /   DUEL"
 	phase_label.text = PHASE_NAMES[state.phase]

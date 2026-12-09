@@ -24,6 +24,7 @@ var trigger_held := false
 var fire_pending := false
 var reload_pending := false
 var grenade_pending := false
+var switch_pending := false
 var jump_pending := false
 var aiming := false
 var sprinting := false
@@ -242,6 +243,7 @@ func _input(event: InputEvent) -> void:
 		fire_pending = false
 		reload_pending = false
 		grenade_pending = false
+		switch_pending = false
 		jump_pending = false
 		_set_mouse_capture(false)
 		menu.show()
@@ -261,6 +263,10 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_G:
 		if controls_active and session.get_state().phase == 1:
 			grenade_pending = true
+	elif event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_K:
+		# K swaps between the rifle and the knife.
+		if controls_active and session.get_state().phase == 1:
+			switch_pending = true
 	elif event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SPACE:
 		if controls_active and session.get_state().phase == 1:
 			jump_pending = true
@@ -367,6 +373,7 @@ func _physics_process(delta: float) -> void:
 			fire_pending = false
 			reload_pending = false
 			grenade_pending = false
+			switch_pending = false
 			jump_pending = false
 			menu.show()
 			_set_mouse_capture(false)
@@ -416,10 +423,18 @@ func _physics_process(delta: float) -> void:
 		if aiming:
 			move *= 0.62
 		movement_amount = move.length() if alive else 0.0
-		session.set_input(move.x, move.y, yaw, clampf(pitch + recoil,-1.5,1.5), firing, reload_pending, grenade_pending, crouch, jump_pending, sprinting)
+		var aim_pitch := clampf(pitch + recoil,-1.5,1.5)
+		if team_mode or web_mode:
+			# Only team matches have the knife, so only they take the switch button.
+			session.set_input(move.x, move.y, yaw, aim_pitch, firing, reload_pending, grenade_pending, crouch, jump_pending, sprinting, switch_pending)
+		else:
+			session.set_input(move.x, move.y, yaw, aim_pitch, firing, reload_pending, grenade_pending, crouch, jump_pending, sprinting)
+		if firing and player_visuals.knife_viewmodel.visible:
+			player_visuals.knife_viewmodel.swing()
 	fire_pending = false
 	reload_pending = false
 	grenade_pending = false
+	switch_pending = false
 	jump_pending = false
 	if state.local_player_id != 0:
 		var player: Dictionary = state.players[state.local_player_id - 1]
@@ -458,6 +473,7 @@ func _notification(what: int) -> void:
 		fire_pending = false
 		reload_pending = false
 		grenade_pending = false
+		switch_pending = false
 		jump_pending = false
 		menu.show()
 		_set_mouse_capture(false)

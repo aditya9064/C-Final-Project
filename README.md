@@ -53,6 +53,7 @@ Full project rationale, scope, and design justification are in the
 - 10v10 team lobby with bot backfill, team selection, player tags and mid-round joining
 - Team score to 75, four-second respawns, and no team-mode friendly fire
 - Host-authoritative thrown grenades with physics, blast falloff, and cover
+- Knife on **K** in team matches: 55 damage, 2.5 m reach, no ammo
 - Clean OOP structure: polymorphic `Entity` hierarchy, RAII-wrapped
   networking, explicit `GameState` state machine
 
@@ -264,6 +265,19 @@ raylib smoke test is preserved behind
 `-DFIRETEAM_BUILD_GODOT=OFF`.
 
 In Strike Yard, choose Teal, Orange or Auto-assign and enter an optional tag of up to ten letters, numbers, dashes or underscores. The top HUD shows your team and tag, both scores and how many bots are playing. Hold **Tab** to view both rosters. Browser players also see their FPS and the time between sending an input and receiving its acknowledgment. The first team to reach 75 eliminations wins. Players respawn after four seconds with full health and shield.
+
+Press **K** to swap between the rifle and a knife. Swapping takes 0.35 seconds, and the
+knife swings at most once every 0.6 seconds for 55 damage within 2.5 m. It uses no ammo,
+so the ammo panel reads **KNIFE** while it is out. Your swings make a swoosh instead of a
+gunshot and leave no tracer. Other players see the knife in your hand. Bots always use the rifle, and
+every respawn starts with the rifle. The server still decides every hit, so the knife
+works the same in the browser as in native play.
+
+The health bar keeps the team colour above 60% health. It turns amber as health drops and red
+below 30%, where it also pulses. When you take damage, a pale trail shows how much you
+just lost before draining down to your new health. The shield bar has the same trail.
+The knife and health bar have their own Godot checks: `godot/tests/knife_smoke.gd`
+and `godot/tests/health_bar_smoke.gd`.
 
 The native **Deploy** button starts a round with 19 bots. **Play over LAN** opens the native host and join controls. Friends can join either team. Their seats return to bots when they leave.
 
