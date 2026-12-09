@@ -47,6 +47,20 @@ func _run() -> void:
 	hud._update_trail(0.0)
 	_check(hud.health_trail.value == 100, "Trail must follow healing straight up")
 
+	# The shield bar gets the same trail.
+	var shield_hit: Dictionary = state.duplicate(true)
+	shield_hit.players[0].shield = 25
+	hud.update_state(shield_hit, true)
+	_check(hud.shield_bar.value == 25, "Shield bar must drop straight away")
+	hud._update_trail(0.2)
+	_check(hud.shield_trail.value == 100, "Shield trail must hold for a moment")
+	hud._update_trail(3.0)
+	hud._update_trail(3.0)
+	_check(hud.shield_trail.value == 25, "Shield trail must end at the real shield")
+	hud.update_state(state, true)
+	hud._update_trail(0.0)
+	_check(hud.shield_trail.value == 100, "Shield trail must follow a recharge straight up")
+
 	# Low health pulse: only below 30%, and it stops once healed.
 	hud._update_pulse(0.1)
 	_check(hud.health_bar.modulate == Color.WHITE, "Healthy players must not see a pulse")

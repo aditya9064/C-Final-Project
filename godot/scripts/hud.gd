@@ -26,6 +26,8 @@ var health_fill: StyleBoxFlat
 var team_accent := TEAL
 var health_trail: ProgressBar
 var trail_hold := 0.0
+var shield_trail: ProgressBar
+var shield_hold := 0.0
 var trail_player_id := 0
 var low_health := false
 var pulse_clock := 0.0
@@ -310,6 +312,7 @@ func _build_health(root: Control) -> void:
 			shield_bar=bar
 			shield_label=value
 	health_trail = _make_trail(health_bar)
+	shield_trail = _make_trail(shield_bar)
 
 
 # A second bar drawn behind the real one. It takes over the background, so
@@ -342,15 +345,21 @@ func _update_pulse(delta: float) -> void:
 
 
 func _update_trail(delta: float) -> void:
-	if health_trail.value <= health_bar.value:
-		# Healing or respawning: the trail just follows the bar up.
-		health_trail.value = health_bar.value
-		return
-	if trail_hold > 0.0:
-		trail_hold -= delta
-		return
-	var step := health_trail.max_value * TRAIL_DRAIN_PER_SECOND * delta
-	health_trail.value = maxf(health_trail.value - step, health_bar.value)
+	trail_hold = _drain(health_bar, health_trail, trail_hold, delta)
+	shield_hold = _drain(shield_bar, shield_trail, shield_hold, delta)
+
+
+# Moves one trail toward its bar and returns how much hold time is left.
+func _drain(bar: ProgressBar, trail: ProgressBar, hold: float, delta: float) -> float:
+	if trail.value <= bar.value:
+		# Healing, recharging or respawning: the trail just follows the bar up.
+		trail.value = bar.value
+		return 0.0
+	if hold > 0.0:
+		return hold - delta
+	var step := trail.max_value * TRAIL_DRAIN_PER_SECOND * delta
+	trail.value = maxf(trail.value - step, bar.value)
+	return 0.0
 
 func _build_ammo(root: Control) -> void:
 	var panel := PanelContainer.new()
@@ -459,13 +468,18 @@ func update_state(state: Dictionary, controls_active: bool) -> void:
 		trail_hold = TRAIL_HOLD_SECONDS
 	elif trail_player_id != player_id:
 		health_trail.value = player.health
-	trail_player_id = player_id
 	health_bar.value = player.health
 	var health_fraction := float(player.health) / maxf(float(player.max_health), 1.0)
 	low_health = player.health > 0 and health_fraction < LOW_HEALTH
 	health_label.text = str(player.health)
 	shield_bar.max_value = player.max_shield
+	shield_trail.max_value = player.max_shield
+	if player.shield < shield_bar.value and trail_player_id == player_id:
+		shield_hold = TRAIL_HOLD_SECONDS
+	elif trail_player_id != player_id:
+		shield_trail.value = player.shield
 	shield_bar.value = player.shield
+	trail_player_id = player_id
 	shield_label.text = str(player.shield)
 	ammo_label.text = "RELOADING" if player.reloading else "%d / %d" % [player.ammo, player.max_ammo]
 	# The knife has no ammo, so show its name instead of the rifle's count.
