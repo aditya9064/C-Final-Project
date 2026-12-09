@@ -46,6 +46,7 @@ var soldier_scales: Array[Vector3] = []
 var visual_scale_targets: Array[Vector3] = []
 var viewmodel: Node3D
 var knife_viewmodel: Node3D
+const KnifeViewmodel := preload("res://scripts/knife_viewmodel.gd")
 var animation_player: AnimationPlayer
 var pose_clocks: Array[float] = []
 var near_meshes: Array[Array] = []
@@ -174,7 +175,7 @@ func setup(session: Node3D, camera: Camera3D) -> bool:
 	camera.add_child(viewmodel)
 	viewmodel.hide()
 	# The knife lives next to the rifle and stays hidden until K is pressed.
-	knife_viewmodel = preload("res://scripts/knife_viewmodel.gd").new()
+	knife_viewmodel = KnifeViewmodel.new()
 	camera.add_child(knife_viewmodel)
 	knife_viewmodel.hide()
 	return true
@@ -189,6 +190,10 @@ func update_view(state: Dictionary, delta: float = 0.0) -> void:
 		and state.players[player_id - 1].id == player_id
 		and state.players[player_id - 1].health > 0
 	)
+	# Only one weapon is in the player's hands at a time.
+	var knife_out: bool = KnifeViewmodel.knife_showing(state, should_show)
+	knife_viewmodel.visible = knife_out
+	should_show = should_show and not knife_out
 	if should_show != viewmodel.visible:
 		viewmodel.visible = should_show
 		if should_show:

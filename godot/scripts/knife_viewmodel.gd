@@ -19,6 +19,15 @@ func _init() -> void:
 	rotation = REST_ROTATION
 
 
+# True when the local player is alive and holding the knife.
+# Older sessions (1v1) do not send knife_out, so they always get the rifle.
+static func knife_showing(state: Dictionary, alive: bool) -> bool:
+	if not alive:
+		return false
+	var player: Dictionary = state.players[state.local_player_id - 1]
+	return player.get("knife_out", false)
+
+
 # Makes one box of the knife. size is the box size in metres and
 # offset is where it sits along the knife.
 func _make_part(size: Vector3, offset: Vector3, color: Color, shine: float) -> MeshInstance3D:

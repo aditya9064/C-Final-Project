@@ -68,6 +68,16 @@ func _run() -> void:
 	_check(knife.blade.mesh is BoxMesh, "Knife blade must have a mesh")
 	knife.free()
 
+	# The knife only shows for a living player who has it out.
+	var Knife = load("res://scripts/knife_viewmodel.gd")
+	var holding := {"local_player_id": 1, "players": [{"knife_out": true}]}
+	var rifle := {"local_player_id": 1, "players": [{"knife_out": false}]}
+	var one_v_one := {"local_player_id": 1, "players": [{}]}
+	_check(Knife.knife_showing(holding, true), "Knife must show when it is out")
+	_check(not Knife.knife_showing(holding, false), "Knife must hide when the player is dead")
+	_check(not Knife.knife_showing(rifle, true), "Rifle players must not see the knife")
+	_check(not Knife.knife_showing(one_v_one, true), "1v1 players must keep the rifle")
+
 	if errors.is_empty():
 		print("FIRETEAM_KNIFE_SMOKE PASS")
 		quit(0)
