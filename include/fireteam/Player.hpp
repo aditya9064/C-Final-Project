@@ -46,8 +46,14 @@ class Player : public Entity {
   bool crouching() const { return crouching_; }
   int shield() const { return shield_; }
   int maxShield() const { return 100; }
-  Weapon& weapon() { return *weapon_; }
-  const Weapon& weapon() const { return *weapon_; }
+  // The weapon in the player's hands right now (rifle or knife).
+  Weapon& weapon() { return knifeOut_ ? *knife_ : *weapon_; }
+  const Weapon& weapon() const { return knifeOut_ ? *knife_ : *weapon_; }
+  // The rifle, even while the knife is out (for its ammo count).
+  const Weapon& rifle() const { return *weapon_; }
+  bool knifeOut() const { return knifeOut_; }
+  // Swaps between rifle and knife. Returns true if the weapon changed.
+  bool switchWeapon();
 
   void update(float deltaSeconds) override;
 
@@ -59,7 +65,9 @@ class Player : public Entity {
   float verticalVelocity_ = 0.0f;
   bool grounded_ = true;
   int shield_ = 100;
-  std::unique_ptr<Weapon> weapon_;
+  std::unique_ptr<Weapon> weapon_;  // the rifle
+  std::unique_ptr<Weapon> knife_;
+  bool knifeOut_ = false;
 };
 
 }  // namespace fireteam

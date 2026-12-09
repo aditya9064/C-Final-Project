@@ -1,4 +1,5 @@
 #include "fireteam/Player.hpp"
+#include "fireteam/Knife.hpp"
 #include "fireteam/Rifle.hpp"
 
 #include <algorithm>
@@ -25,7 +26,8 @@ bool isValidPlayerInput(const PlayerInput& input) noexcept {
 
 Player::Player(Vector3 position, int maxHealth, float moveSpeed)
     : Entity(position, maxHealth), moveSpeed_(moveSpeed),
-      weapon_(std::make_unique<Rifle>()) {
+      weapon_(std::make_unique<Rifle>()),
+      knife_(std::make_unique<Knife>()) {
   if (!std::isfinite(moveSpeed_) || moveSpeed_ < 0.0f) {
     throw std::invalid_argument("moveSpeed must be finite and non-negative");
   }
@@ -97,7 +99,18 @@ void Player::update(float deltaSeconds) {
   if (!std::isfinite(deltaSeconds) || deltaSeconds < 0.0f) {
     throw std::invalid_argument("deltaSeconds must be finite and non-negative");
   }
+  // Both weapons keep counting down, so a reload or swing cooldown
+  // still finishes while the other weapon is out.
   weapon_->update(deltaSeconds);
+  knife_->update(deltaSeconds);
+}
+
+bool Player::switchWeapon() {
+  if (!isAlive()) {
+    return false;
+  }
+  knifeOut_ = !knifeOut_;
+  return true;
 }
 
 }  // namespace fireteam
