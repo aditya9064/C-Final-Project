@@ -26,6 +26,7 @@ grenades.
 - [Testing](#testing)
 - [Development workflow](#development-workflow)
 - [Roadmap](#roadmap)
+- [Team and contributions](#team-and-contributions)
 - [Documentation](#documentation)
 - [License](#license)
 
@@ -52,11 +53,21 @@ Full project rationale, scope, and design justification are in the
 - Clean OOP structure: polymorphic `Entity` hierarchy, RAII-wrapped
   networking, explicit `GameState` state machine
 
-### Stretch goals
-- AI-controlled bots filling empty lobby slots (scaling toward 5v5)
-- Grenade/explosive weapon with real projectile physics (gravity, bounce,
-  blast radius)
-- Full 5v5 scale, HUD polish, sound, multiple maps
+### Implemented beyond the core
+- **3D combat subsystem** - hitscan resolution with cover checks, grenades
+  with projectile physics, and AI bots (`Combat`, `Grenade`, `Projectile`,
+  `Bot`), built on a `Vector3` math type
+- **First-person 3D client** - the local player gets a first-person camera
+  and weapon; other players appear as rigged, animated full-body operators
+- **Operator character models** - team-coloured teal/orange operatives
+  (CC0 base meshes tailored to the project's turnaround reference) with
+  locomotion and death animations, plus procedural SMG/carbine props
+- **Player HUD** - health, ammo, team, match timer and score, a crosshair,
+  and authoritative team-spawn respawn
+
+### Stretch goals (still open)
+- Full 5v5 / larger-scale matches
+- Sound, further HUD polish, multiple maps
 
 ## Demo
 
@@ -65,8 +76,9 @@ Full project rationale, scope, and design justification are in the
 > we're not going to fake footage of a game that doesn't exist yet. Check
 > back around Check-in 2 / the readiness check milestone.
 
-What does exist is the **3D arena environment** (Godot, environment only — no
-gameplay yet): screenshots and QA reports are in
+What does exist is the **3D client**: the Godot arena environment, the
+team-coloured operator characters, a first-person local player, and the
+match HUD. Arena screenshots and QA reports are in
 [`godot/qa/arena_final_candidate/`](godot/qa/arena_final_candidate/README.md).
 
 ![Arena overview (Godot 4.7, environment only)](godot/qa/arena_final_candidate/final/overview.jpg)
@@ -206,7 +218,7 @@ flowchart LR
 | Rendering/window/input | [SFML](https://www.sfml-dev.org/) 2.6.2 | Gentle learning curve, strong OOP fit, team's first graphics library |
 | Networking | [ENet](http://enet.bespin.org/) 1.3.18 | Purpose-built for real-time game networking (sequencing/reliability over UDP), much smaller surface than general-purpose async I/O libraries |
 | Testing | [doctest](https://github.com/doctest/doctest) 2.4.11 | Header-only, fast to compile, fast to run in CI |
-| 3D arena environment *(separate project, not yet integrated)* | [Godot](https://godotengine.org/) 4.7 Forward+ + [Blender](https://www.blender.org/) 4.2 asset pipeline | The arena (walls, canopy, standing-vs-crouching cover) is inherently 3D, which SFML cannot render; Godot adds 3D physics raycasts for cover tests and supports C++ via GDExtension. See [docs/rendering-architecture.md](docs/rendering-architecture.md) for the open integration decision. |
+| 3D client (arena, operator characters, first-person player, HUD) | [Godot](https://godotengine.org/) 4.7 Forward+ + [Blender](https://www.blender.org/) 4.2 asset pipeline | The arena (walls, canopy, standing-vs-crouching cover) is inherently 3D, which SFML cannot render; Godot adds 3D physics raycasts for cover tests and drives the rigged operator characters. C++ gameplay is exposed to the Godot client through GDExtension. See [docs/rendering-architecture.md](docs/rendering-architecture.md). |
 
 ## Getting started
 
@@ -266,6 +278,11 @@ cd build
 ctest --output-on-failure
 ```
 
+The suite currently runs **151 doctest cases / 669 assertions**, covering both
+the C++ gameplay core (`Vector2`, `Vector3`, `Entity`, `GameWorld`,
+`GameState`, `Player`, `NetworkManager`) and the combat subsystem (`Weapon`,
+`Rifle`, `Combat`, `Grenade`, `Bot`, delta-time validation).
+
 Our test plan (normal, boundary/empty, invalid-input, and failure-condition
 cases) is documented in
 [docs/proposal.md](docs/proposal.md#6-test-plan-and-sources) and will grow
@@ -323,6 +340,16 @@ responsibility, not exclusive access.)
 | 13 | Stretch goals (bots / grenade physics) as time allows |
 | 14 (Readiness check) | Fresh-clone build test using only this README; demo rehearsal |
 | 15 | Final polish, report, slides, submission |
+
+## Team and contributions
+
+| Area | Owner | Issues |
+|---|---|---|
+| Core math, world and networking - `Vector2`/`Entity` base classes, `GameWorld`/`GameState` skeleton, ENet `NetworkManager`, match phases | Aditya Miriyala ([@aditya9064](https://github.com/aditya9064)) | #2, #3, #4, #10, #11 |
+| Combat - `Weapon`/`Rifle` hitscan, cover checks, grenades and projectiles, AI bots | Khushal Lingamaneni ([@KhushalLingamaneni](https://github.com/KhushalLingamaneni)) | #8, #9, #12, #13 |
+| 3D rendering, characters, player and HUD - Godot arena and Blender asset pipeline, operator character models, game window and main loop, first-person `Player`, match HUD | Koushik Cherukuri ([@cherukuri-k](https://github.com/cherukuri-k)) | #5, #6, #7 |
+
+Per-change AI assistance is logged in [docs/ai-use-log.md](docs/ai-use-log.md).
 
 ## Documentation
 
