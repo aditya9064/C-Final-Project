@@ -22,6 +22,7 @@ def main():
         ("team_game_smoke.gd", "FIRETEAM_TEAM_GAME_SMOKE PASS"),
         ("terminal_routes.gd", "FIRETEAM_TERMINAL_ROUTES PASS"),
         ("web_multiplayer_smoke.gd", "FIRETEAM_WEB_MULTIPLAYER PASS"),
+        ("knife_smoke.gd", "FIRETEAM_KNIFE_SMOKE PASS"),
     ]:
         result = subprocess.run(
             engine + ["--script", "res://tests/" + script],

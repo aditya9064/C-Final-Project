@@ -24,13 +24,15 @@ class FireteamTeamSession : public godot::Node3D {
   void finish_guest_loading(int seat);
   void leave_guest(int id);
   bool guest_input(int id, double x, double z, double yaw, double pitch, bool fire,
-                   bool reload, bool grenade, bool crouch, bool jump, bool sprint);
+                   bool reload, bool grenade, bool crouch, bool jump, bool sprint,
+                   bool switch_weapon = false);
   bool start_match();
   bool restart_match();
   void stop_game();
   void configure_arena(godot::Callable path, godot::Callable rating);
   bool set_input(double x, double z, double yaw, double pitch, bool fire,
-                 bool reload, bool grenade, bool crouch = false, bool jump = false, bool sprint = false);
+                 bool reload, bool grenade, bool crouch = false, bool jump = false, bool sprint = false,
+                 bool switch_weapon = false);
   bool damage_player(int attacker, int target, int damage);
   bool damage_blast(int attacker, const godot::Array& damage);
   bool set_grenade_state(int player, bool active, godot::Vector3 position);
