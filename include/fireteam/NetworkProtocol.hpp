@@ -28,6 +28,7 @@ struct PlayerSnapshot {
   std::int32_t maxShield = 0;
   bool crouching = false;
   std::uint32_t damageDealt = 0;
+  bool knifeOut = false;
 };
 
 struct GameSnapshot {

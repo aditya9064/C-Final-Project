@@ -101,7 +101,7 @@ void validatePlayer(const PlayerSnapshot& player) {
         player.pitch != 0.0f || player.health != 0 || player.maxHealth != 0 ||
         player.ammo != 0 || player.maxAmmo != 0 || player.reloading ||
         player.shotsFired != 0 || player.shield != 0 || player.maxShield != 0 ||
-        player.crouching || player.damageDealt != 0) {
+        player.crouching || player.damageDealt != 0 || player.knifeOut) {
       throw std::invalid_argument("Empty player slot must have zero state");
     }
     return;
@@ -261,7 +261,8 @@ NetworkProtocol::encodeGameSnapshot(const GameSnapshot& snapshot) {
     writeU32(packet, offset + 44, player.shotsFired);
     writeI32(packet, offset + 48, player.shield);
     writeI32(packet, offset + 52, player.maxShield);
-    writeU32(packet, offset + 56, player.crouching ? 1 : 0);
+    // Bit 1 = crouching, bit 2 = knife out (shares the crouch slot).
+    writeU32(packet, offset + 56, (player.crouching ? 1 : 0) | (player.knifeOut ? 2 : 0));
     writeU32(packet, offset + 60, player.damageDealt);
     offset += 64;
   }
@@ -319,11 +320,12 @@ GameSnapshot NetworkProtocol::decodeGameSnapshot(
     player.shotsFired = readU32(packet, offset + 44);
     player.shield = readI32(packet, offset + 48);
     player.maxShield = readI32(packet, offset + 52);
-    const auto crouching = readU32(packet, offset + 56);
-    if (crouching > 1) {
+    const auto stance = readU32(packet, offset + 56);
+    if (stance > 3) {
       throw std::invalid_argument("Player snapshot has invalid crouch state");
     }
-    player.crouching = crouching != 0;
+    player.crouching = (stance & 1) != 0;
+    player.knifeOut = (stance & 2) != 0;
     player.damageDealt = readU32(packet, offset + 60);
     offset += 64;
   }

@@ -273,7 +273,7 @@ TEST_CASE("Game snapshots reject invalid wire phase, count, and health") {
   CHECK_THROWS_AS(NetworkProtocol::decodeGameSnapshot(packet),
                   std::invalid_argument);
   packet = NetworkProtocol::encodeGameSnapshot(snapshot);
-  packet[68] = 2;
+  packet[68] = 4;  // Stance only uses bits 1 (crouch) and 2 (knife).
   CHECK_THROWS_AS(NetworkProtocol::decodeGameSnapshot(packet),
                   std::invalid_argument);
 }
@@ -288,4 +288,26 @@ TEST_CASE("Client input sends the weapon switch on its own") {
   CHECK_FALSE(decoded.jumpPressed);
   CHECK_FALSE(decoded.sprint);
   CHECK(NetworkProtocol::kClientInputPacketSize == 28);  // size didn't change
+}
+
+TEST_CASE("Team snapshots carry which players have the knife out") {
+  TeamSnapshot snapshot;
+  snapshot.phase = MatchPhase::InGame;
+  snapshot.localSlot = 1;
+  for (std::size_t i = 0; i < snapshot.players.size(); ++i) {
+    snapshot.controllers[i] = i < 2 ? SlotController::Human : SlotController::Bot;
+    snapshot.players[i] = PlayerSnapshot{static_cast<std::uint32_t>(i + 1),
+        Vector3{static_cast<float>(i), 0, 0}, 0, 0, 100, 100, 30, 30, false, 0, 100, 100};
+  }
+  snapshot.players[2].knifeOut = true;
+  snapshot.players[3].knifeOut = true;
+  snapshot.players[3].crouching = true;
+
+  const auto decoded =
+      NetworkProtocol::decodeTeamSnapshot(NetworkProtocol::encodeTeamSnapshot(snapshot));
+  CHECK(decoded.players[2].knifeOut);
+  CHECK_FALSE(decoded.players[2].crouching);
+  CHECK(decoded.players[3].knifeOut);
+  CHECK(decoded.players[3].crouching);
+  CHECK_FALSE(decoded.players[4].knifeOut);
 }
