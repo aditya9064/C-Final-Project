@@ -162,6 +162,26 @@ Lobby -> InGame -> MatchOver -> Lobby. Illegal transitions throw
 `std::logic_error` without changing the phase. Player-count checks and
 winner detection are future work in #11, not implemented by this skeleton.
 
+### How combat works
+
+Hit detection runs in **3D** even though entities stand on a 2D ground
+plane (`Vector2` x/z), so cover height matters:
+
+- **`Weapon` / `Rifle`** — abstract `Weapon` base with a fire cooldown;
+  `Rifle` fires a hitscan `Shot` (origin, direction, range, damage).
+  Elapsed time is validated (`Time.hpp`): negative or non-finite values throw
+  `std::invalid_argument` without changing the cooldown.
+- **`Combat`** — `resolveShot` finds the closest entity a shot hits. Bodies
+  are cylinders, cover is axis-aligned boxes (`CoverBox`), and a shot stops
+  at the first cover box. Standing (eyes 1.63 m) you can shoot over low
+  cover (1.28 m); crouching, or tall cover (2.10 m), blocks the shot. Also
+  provides line-of-sight checks and grenade blast damage.
+- **`Bot`** — an `Entity` with a Patrol/Engage state machine: walks a
+  waypoint route, switches to Engage when it can see a target, and fires
+  slower than a player (`BOT_FIRE_COOLDOWN` = 0.6 s).
+- **`Grenade` / `Projectile`** — a thrown projectile with gravity, bounces
+  off the ground, a 3 s fuse, and blast damage that falls off with distance.
+
 ### Match state machine
 
 ```mermaid
@@ -251,6 +271,25 @@ This currently runs a **build/dependency smoke test** (opens a window,
 draws a placeholder shape, initializes networking) rather than the full
 game — see [Roadmap](#roadmap) for what's implemented so far.
 
+#### Combat demo
+
+`fireteam_combat_demo` is a small first-person 3D window for trying the
+combat code by hand (it's a test program, not the game). All hit detection,
+damage, cover and bot AI come from `fireteam_core`; only the movement,
+camera and drawing are made up for the demo.
+
+```bash
+# macOS / Linux
+./build/fireteam_combat_demo
+
+# Windows (Visual Studio generator)
+build\Release\fireteam_combat_demo.exe
+```
+
+Controls: **WASD** move, **mouse** look, **left click** fire, **C** crouch
+(hold), **R** reset everyone's health, **Esc** quit. Bots are blue while
+patrolling and turn red when they can see you.
+
 ## Project structure
 
 ```
@@ -258,6 +297,7 @@ c-final-project/
 ├── .github/            CI workflow, issue/PR templates
 ├── art/references/      Where to put arena concept-art references (images not committed)
 ├── assets/             Game assets (sprites, fonts, sounds) as they're added
+├── demo/                Combat demo (first-person 3D test window, not the game)
 ├── docs/                proposal, AI-use log, evidence (tests/memory diagnostics),
 │                        rendering-architecture.md
 ├── godot/               Godot 4.7 3D arena environment (standalone project; see godot/README.md)
