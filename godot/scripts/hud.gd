@@ -1,292 +1,431 @@
 extends CanvasLayer
-# HUD #7 (Koushik). Reads the C++ snapshot ONLY (PlayerBody getters +
-# GameWorldNode phase/timer/score) and formats it -- no game logic lives here.
-# Values with no live source yet (kill feed, hit markers) are driven by explicit
-# SEAM methods combat (#8/#9) / networking (#10/#11) will call, and are labelled
-# as pending rather than faked. Theme follows the local player's team colour.
-#
-# bind(player, world) wires it; call once after both exist.
 
-const TEAL := Color("0faaa6")    # matches build_arena.gd C_TEAL
-const ORANGE := Color("ff8b29")  # matches build_arena.gd C_ORANGE
+const Roster := preload("res://scripts/team_roster.gd")
+
+# Adapted from the HUD in Koushik's PR #20; only replicated state is displayed.
+const MatchStyle := preload("res://scripts/match_style.gd")
+const SquadMap := preload("res://scripts/squad_map.gd")
+const TEAL := Color("#64d6d0")
+const ORANGE := Color("ff8b29")
 const PANEL_BG := Color(0.07, 0.08, 0.09, 0.72)
-const PHASE_NAMES := {0: "LOBBY", 1: "IN GAME", 2: "MATCH OVER"}
+const PHASE_NAMES := ["LOBBY / WAITING", "IN GAME", "MATCH OVER"]
 
-var _player: Node          # PlayerBody
-var _world: Node           # GameWorldNode
-var _accent := TEAL
+var health_bar: ProgressBar
+var health_label: Label
+var shield_bar: ProgressBar
+var shield_label: Label
+var team_label: Label
+var phase_label: Label
+var result_label: Label
+var respawn_popup := PanelContainer.new()
+var respawn_title: Label
+var respawn_countdown: Label
+var respawn_notice_time := 0.0
+var crosshair: Control
+var ammo_label: Label
+var damage_indicator: Label
+var hit_indicator: Label
+var shield_sound := AudioStreamPlayer.new()
+var damage_bearing := 0.0
+var has_bearing := false
+var feed_lines := PackedStringArray()
+var hit_sound := AudioStreamPlayer.new()
+var map := SquadMap.new()
+var feed: Label
+var feed_time := 0.0
+var last_life: Array = []
+var hit_cross: Control
+var health_tint: ColorRect
+var identity_label: Label
+var network_stats: Label
+var capture_hint: Label
+var browser_document: JavaScriptObject
+var browser_graphics := ""
+var roster_panel := PanelContainer.new()
+var roster_rows: Array[Label] = []
+var score_mode: Label
+var reticle_arms: Array[Control] = []
+var hit_time := 0.0
+var previous_damage_dealt := 0
+var damage_time := 0.0
+var previous_health := -1
+var previous_shield := -1
+var previous_player_id := 0
+var _team_id := 0
 
-var _hp_bar: ProgressBar
-var _hp_label: Label
-var _team_chip: Label
-var _ammo_label: Label
-var _reload_bar: ProgressBar
-var _phase_label: Label
-var _timer_label: Label
-var _score_teal: Label
-var _score_orange: Label
-var _crosshair: Control
-var _respawn_box: VBoxContainer
-var _respawn_title: Label
-var _respawn_sub: Label
-var _hitmarker: Control
-var _hit_t := 0.0
-var _feed: VBoxContainer
 
-func bind(player: Node, world: Node) -> void:
-	_player = player
-	_world = world
-	if _player and _player.has_method("get_team"):
-		_accent = ORANGE if _player.get_team() == 1 else TEAL
-	_apply_accent()
-
-# ---------------------------------------------------------------- seam (combat)
-func flash_hitmarker() -> void:    # combat calls this when the local shot lands
-	_hit_t = 0.18
-func push_feed(text: String, team: int) -> void:  # kill/elim feed entry
-	var l := Label.new()
-	l.text = text
-	l.add_theme_font_size_override("font_size", 15)
-	l.add_theme_color_override("font_color", ORANGE if team == 1 else TEAL)
-	_feed.add_child(l)
-	_feed.move_child(l, 0)
-	while _feed.get_child_count() > 5:
-		_feed.get_child(_feed.get_child_count() - 1).queue_free()
-
-# ----------------------------------------------------------------------- build
 func _ready() -> void:
+	if OS.has_feature("web"):
+		browser_document = JavaScriptBridge.get_interface("document")
+		var adapter := RenderingServer.get_video_adapter_name().to_lower()
+		var graphics := "WebGL 2"
+		if "swiftshader" in adapter or "llvmpipe" in adapter or "software" in adapter or "basic render" in adapter:
+			graphics = "Software rendering"
+		elif "intel" in adapter:
+			graphics = "Intel graphics"
+		var laptop := preload("res://scripts/laptop_graphics.gd").enabled
+		browser_graphics = "%s  ·  %s" % ["Laptop" if laptop else "Full detail", graphics]
+	add_child(shield_sound)
+	shield_sound.stream = preload("res://assets/audio/shield_break.wav")
+	shield_sound.volume_db = -11
+	hit_sound.stream = preload("res://assets/audio/hit.wav")
+	hit_sound.volume_db = -12
+	add_child(hit_sound)
 	var root := Control.new()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
-
+	health_tint = ColorRect.new()
+	root.add_child(health_tint)
+	health_tint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	health_tint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var vignette := ShaderMaterial.new()
+	var shader := Shader.new()
+	shader.code = "shader_type canvas_item; void fragment(){float d=length((UV-vec2(0.5))*1.4); COLOR=vec4(0.63,0.055,0.025,smoothstep(0.30,0.96,d)*COLOR.a);}"
+	vignette.shader = shader
+	health_tint.material = vignette
 	_build_crosshair(root)
 	_build_matchbar(root)
 	_build_health(root)
 	_build_ammo(root)
-	_build_respawn(root)
-	_build_hitmarker(root)
-	_build_feed(root)
-	_apply_accent()
+	root.add_child(map)
+	map.position = Vector2(24,22)
+	map.size = Vector2(154,112)
+	map.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	feed = _label("",14,MatchStyle.PAPER)
+	root.add_child(feed)
+	feed.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	feed.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	feed.offset_left = -265
+	feed.offset_right = -24
+	feed.offset_top = 25
+	damage_indicator = _label("TAKING FIRE",13,Color("#ffc3aa"))
+	root.add_child(damage_indicator)
+	damage_indicator.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	damage_indicator.offset_left = -40
+	damage_indicator.offset_top = 52
+	damage_indicator.hide()
+	hit_indicator = _label("",15,MatchStyle.ACCENT)
+	root.add_child(hit_indicator)
+	hit_indicator.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	hit_indicator.offset_left = 22
+	hit_indicator.offset_top = -29
+	hit_indicator.hide()
+	_build_respawn_popup(root)
+	hide()
 
-func _panel(bg: Color) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg
-	sb.set_corner_radius_all(6)
-	sb.set_content_margin_all(10)
-	return sb
+func _process(delta: float) -> void:
+	damage_time = maxf(0.0, damage_time - delta)
+	damage_indicator.visible = damage_time > 0.0
+	hit_time = maxf(0.0, hit_time - delta)
+	hit_indicator.visible = hit_time > 0.0
+	hit_cross.visible = hit_time > 0.70 and crosshair.visible
+	health_tint.modulate.a = minf(0.60, damage_time)
+	feed_time = maxf(0.0,feed_time-delta)
+	feed.visible = feed_time > 0.0
+	if respawn_notice_time > 0.0:
+		respawn_notice_time = maxf(0.0, respawn_notice_time - delta)
+		if respawn_notice_time == 0.0:
+			respawn_popup.hide()
 
-func _mklabel(text: String, size: int, col: Color) -> Label:
-	var l := Label.new()
-	l.text = text
-	l.add_theme_font_size_override("font_size", size)
-	l.add_theme_color_override("font_color", col)
+
+func _panel() -> StyleBoxFlat:
+	return MatchStyle.panel(Color("#142023dc"),Color("#a8b2a2"),10)
+
+func _label(text: String, size: int, color: Color) -> Label:
+	var l := MatchStyle.label(text,size,color)
+	l.add_theme_constant_override("shadow_offset_x",1)
+	l.add_theme_constant_override("shadow_offset_y",1)
+	l.add_theme_color_override("font_shadow_color",Color("#12191dbb"))
 	return l
 
+func _build_respawn_popup(root: Control) -> void:
+	root.add_child(respawn_popup)
+	respawn_popup.custom_minimum_size = Vector2(242, 82)
+	respawn_popup.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	respawn_popup.position.y -= 84
+	respawn_popup.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	respawn_popup.add_theme_stylebox_override("panel", MatchStyle.panel(MatchStyle.INK, MatchStyle.ACCENT, 12))
+	var column := VBoxContainer.new()
+	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_theme_constant_override("separation", 0)
+	respawn_popup.add_child(column)
+	respawn_title = _label("YOU DIED", 15, MatchStyle.PAPER)
+	respawn_countdown = _label("", 28, MatchStyle.ACCENT)
+	for line in [respawn_title, respawn_countdown]:
+		line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		column.add_child(line)
+	respawn_popup.hide()
+
+func _update_respawn_popup(state: Dictionary, player: Dictionary) -> void:
+	if not state.get("team_mode", false) or state.phase != 1:
+		respawn_popup.hide()
+		respawn_notice_time = 0.0
+	elif player.health <= 0:
+		respawn_title.text = "YOU DIED"
+		respawn_countdown.text = "Respawn in %d" % ceili(player.respawn_remaining)
+		respawn_notice_time = 0.0
+		respawn_popup.show()
+	elif respawn_popup.visible and previous_player_id == player.id and previous_health == 0:
+		# The host restores health on the tick the countdown reaches zero.
+		respawn_title.text = "RESPAWNED"
+		respawn_countdown.text = "0"
+		respawn_notice_time = 0.6
+		respawn_popup.show()
+	elif previous_player_id != player.id:
+		respawn_popup.hide()
+		respawn_notice_time = 0.0
+
 func _build_crosshair(root: Control) -> void:
-	_crosshair = Control.new()
-	_crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	_crosshair.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_crosshair.grow_vertical = Control.GROW_DIRECTION_BOTH
-	_crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(_crosshair)
-	var gap := 5.0
-	var arm := 9.0
-	var th := 2.0
-	for d in [Vector2(0, -1), Vector2(0, 1), Vector2(-1, 0), Vector2(1, 0)]:
-		var r := ColorRect.new()
-		r.color = Color(1, 1, 1, 0.9)
-		if d.x != 0:
-			r.size = Vector2(arm, th)
-			r.position = Vector2(gap if d.x > 0 else -gap - arm, -th * 0.5)
-		else:
-			r.size = Vector2(th, arm)
-			r.position = Vector2(-th * 0.5, gap if d.y > 0 else -gap - arm)
-		_crosshair.add_child(r)
+	crosshair = Control.new()
+	root.add_child(crosshair)
+	crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for i in 4:
+		var line := ColorRect.new()
+		line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		line.color = Color("#f2f3dc")
+		crosshair.add_child(line)
+		reticle_arms.append(line)
+	hit_cross = Control.new()
+	crosshair.add_child(hit_cross)
+	hit_cross.rotation = PI*0.25
+	for i in 4:
+		var mark := Line2D.new()
+		var ray := Vector2.RIGHT.rotated(i*PI/2)
+		mark.points = PackedVector2Array([ray*5,ray*12])
+		mark.width = 2
+		mark.default_color = MatchStyle.ACCENT
+		hit_cross.add_child(mark)
+	hit_cross.hide()
+	set_reticle(false,false,0,0)
+
+func set_reticle(ads: bool, sprint: bool, motion: float, kick: float) -> void:
+	var gap := 4.0 + motion*3.0 + kick*120.0
+	for i in reticle_arms.size():
+		var arm := reticle_arms[i]
+		arm.visible = not ads and not sprint
+		var dir := Vector2.RIGHT.rotated(i*PI/2)
+		arm.size = Vector2(7,2) if i%2==0 else Vector2(2,7)
+		arm.position = (dir*(gap+3.5)-arm.size*0.5).round()
 
 func _build_matchbar(root: Control) -> void:
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", _panel(PANEL_BG))
-	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH  # centre on the anchor, not grow-right
-	panel.position.y = 14
 	root.add_child(panel)
-	var v := VBoxContainer.new()
-	v.alignment = BoxContainer.ALIGNMENT_CENTER
-	panel.add_child(v)
-	var top := HBoxContainer.new()
-	top.alignment = BoxContainer.ALIGNMENT_CENTER
-	top.add_theme_constant_override("separation", 14)
-	v.add_child(top)
-	_phase_label = _mklabel("IN GAME", 15, Color(0.75, 0.78, 0.8))
-	_timer_label = _mklabel("0:00", 26, Color.WHITE)
-	top.add_child(_phase_label)
-	top.add_child(_timer_label)
-	var score := HBoxContainer.new()
-	score.alignment = BoxContainer.ALIGNMENT_CENTER
-	score.add_theme_constant_override("separation", 8)
-	v.add_child(score)
-	_score_teal = _mklabel("0", 20, TEAL)
-	_score_orange = _mklabel("0", 20, ORANGE)
-	score.add_child(_mklabel("TEAL", 13, TEAL))
-	score.add_child(_score_teal)
-	score.add_child(_mklabel(":", 18, Color(0.6, 0.6, 0.6)))
-	score.add_child(_score_orange)
-	score.add_child(_mklabel("ORANGE", 13, ORANGE))
+	panel.add_theme_stylebox_override("panel",_panel())
+	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	panel.offset_top = 18
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation",0)
+	panel.add_child(col)
+	score_mode = _label("TEAM DEATHMATCH  /  75",11,MatchStyle.ACCENT)
+	col.add_child(score_mode)
+	score_mode.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	phase_label = _label("",20,MatchStyle.PAPER)
+	col.add_child(phase_label)
+	phase_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	identity_label = _label("", 12, MatchStyle.PAPER)
+	identity_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(identity_label)
+	roster_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	roster_panel.add_theme_stylebox_override("panel", _panel())
+	var columns := HBoxContainer.new()
+	columns.add_theme_constant_override("separation", 32)
+	roster_panel.add_child(columns)
+	for side in 2:
+		var column := VBoxContainer.new()
+		column.custom_minimum_size.x = 158
+		columns.add_child(column)
+		column.add_child(_label(Roster.NAMES[side], 16, TEAL if side == 0 else ORANGE))
+		for slot in Roster.SIDE:
+			var row := _label("", 13, MatchStyle.PAPER)
+			column.add_child(row)
+			roster_rows.append(row)
+	roster_panel.hide()
+	network_stats = _label("", 12, MatchStyle.PAPER)
+	network_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	network_stats.hide()
+	col.add_child(network_stats)
+	capture_hint = _label("Click for mouse look · Arrows aim · F fires", 13, MatchStyle.ACCENT)
+	capture_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(capture_hint)
+	result_label = _label("",15,MatchStyle.ACCENT)
+	col.add_child(result_label)
+	col.add_child(roster_panel)
 
 func _build_health(root: Control) -> void:
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", _panel(PANEL_BG))
-	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	panel.position = Vector2(22, -22)
-	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	root.add_child(panel)
-	var v := VBoxContainer.new()
-	panel.add_child(v)
-	_team_chip = _mklabel("TEAL", 14, TEAL)
-	v.add_child(_team_chip)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 10)
-	v.add_child(row)
-	_hp_bar = ProgressBar.new()
-	_hp_bar.min_value = 0
-	_hp_bar.max_value = 100
-	_hp_bar.value = 100
-	_hp_bar.show_percentage = false
-	_hp_bar.custom_minimum_size = Vector2(190, 18)
-	row.add_child(_hp_bar)
-	_hp_label = _mklabel("100", 20, Color.WHITE)
-	row.add_child(_hp_label)
+	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	panel.offset_left = 24
+	panel.offset_top = -105
+	panel.offset_bottom = -20
+	panel.add_theme_stylebox_override("panel",_panel())
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation",2)
+	panel.add_child(col)
+	team_label = _label("",12,TEAL)
+	col.add_child(team_label)
+	for title in ["HP","SH"]:
+		var row := HBoxContainer.new()
+		col.add_child(row)
+		var caption := _label(title,12,MatchStyle.MUTED)
+		caption.custom_minimum_size.x = 25
+		row.add_child(caption)
+		var bar := ProgressBar.new()
+		bar.show_percentage = false
+		bar.custom_minimum_size = Vector2(98,7)
+		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		bar.add_theme_stylebox_override("background",MatchStyle.panel(Color("#445457"),Color.TRANSPARENT,0))
+		bar.add_theme_stylebox_override("fill",MatchStyle.panel(MatchStyle.PAPER if title=="HP" else TEAL,Color.TRANSPARENT,0))
+		row.add_child(bar)
+		var value := _label("",14,MatchStyle.PAPER)
+		row.add_child(value)
+		if title=="HP":
+			health_bar=bar
+			health_label=value
+		else:
+			shield_bar=bar
+			shield_label=value
 
 func _build_ammo(root: Control) -> void:
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", _panel(PANEL_BG))
-	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	panel.position = Vector2(-22, -22)
-	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	root.add_child(panel)
-	var v := VBoxContainer.new()
-	v.alignment = BoxContainer.ALIGNMENT_CENTER
-	panel.add_child(v)
-	_ammo_label = _mklabel("30 / 30", 30, Color.WHITE)
-	_ammo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	v.add_child(_ammo_label)
-	_reload_bar = ProgressBar.new()
-	_reload_bar.min_value = 0
-	_reload_bar.max_value = 1
-	_reload_bar.show_percentage = false
-	_reload_bar.custom_minimum_size = Vector2(150, 8)
-	_reload_bar.visible = false
-	v.add_child(_reload_bar)
+	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	panel.offset_right = -24
+	panel.offset_left = -177
+	panel.offset_top = -93
+	panel.offset_bottom = -20
+	panel.add_theme_stylebox_override("panel",_panel())
+	var col := VBoxContainer.new()
+	panel.add_child(col)
+	col.add_child(_label("CARBINE   /   AUTO",11,MatchStyle.ACCENT))
+	ammo_label = _label("",24,MatchStyle.PAPER)
+	col.add_child(ammo_label)
 
-func _build_respawn(root: Control) -> void:
-	_respawn_box = VBoxContainer.new()
-	_respawn_box.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	_respawn_box.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_respawn_box.grow_vertical = Control.GROW_DIRECTION_BOTH
-	_respawn_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	_respawn_box.visible = false
-	root.add_child(_respawn_box)
-	_respawn_title = _mklabel("ELIMINATED", 40, Color(0.95, 0.25, 0.25))
-	_respawn_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_respawn_sub = _mklabel("", 20, Color.WHITE)
-	_respawn_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_respawn_box.add_child(_respawn_title)
-	_respawn_box.add_child(_respawn_sub)
 
-func _build_hitmarker(root: Control) -> void:
-	_hitmarker = Control.new()
-	_hitmarker.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	_hitmarker.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_hitmarker.grow_vertical = Control.GROW_DIRECTION_BOTH
-	_hitmarker.modulate = Color(1, 1, 1, 0)
-	root.add_child(_hitmarker)
-	for d in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
-		var r := ColorRect.new()
-		r.color = Color(1, 0.95, 0.9)
-		r.size = Vector2(8, 2)
-		r.rotation = deg_to_rad(45 if d.x * d.y > 0 else -45)
-		r.position = d * 11
-		_hitmarker.add_child(r)
-
-func _build_feed(root: Control) -> void:
-	var box := VBoxContainer.new()
-	box.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	box.position = Vector2(-16, 16)
-	box.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	box.alignment = BoxContainer.ALIGNMENT_BEGIN
-	root.add_child(box)
-	_feed = VBoxContainer.new()
-	box.add_child(_feed)
-	# Honest placeholder: the feed is wired via push_feed(); combat fills it.
-	var note := _mklabel("kill feed — combat #8/#9", 12, Color(0.55, 0.57, 0.6))
-	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	box.add_child(note)
-
-func _apply_accent() -> void:
-	if _hp_bar:
+func update_state(state: Dictionary, controls_active: bool) -> void:
+	var player_id: int = state.local_player_id
+	visible = state.active and (controls_active or (state.get("team_mode", false) and state.phase == 2)) and player_id >= 1 and player_id <= state.players.size()
+	if not visible:
+		respawn_popup.hide()
+		respawn_notice_time = 0.0
+		last_life.clear()
+		feed_lines.clear()
+		feed_time = 0.0
+		previous_player_id = 0
+		damage_time = 0.0
+		damage_indicator.visible = false
+		hit_time = 0.0
+		hit_indicator.visible = false
+		return
+	var player: Dictionary = state.players[player_id - 1]
+	if player.id != player_id:
+		previous_player_id = 0
+		respawn_notice_time = 0.0
+		respawn_popup.hide()
+		hide()
+		return
+	_update_respawn_popup(state, player)
+	if previous_player_id == player_id and player.damage_dealt > previous_damage_dealt:
+		hit_sound.play()
+		hit_indicator.text = str(player.damage_dealt - previous_damage_dealt)
+		hit_time = 1.0
+		hit_indicator.visible = true
+	elif previous_player_id != player_id or player.damage_dealt < previous_damage_dealt:
+		hit_time = 0.0
+		hit_indicator.visible = false
+	previous_damage_dealt = player.damage_dealt
+	if previous_player_id == player_id and (previous_health > player.health or previous_shield > player.shield):
+		var attacker: int = player.get("last_attacker", 0)
+		has_bearing = attacker > 0 and attacker <= state.players.size()
+		if has_bearing:
+			var incoming: Vector3 = state.players[attacker - 1].position - player.position
+			damage_bearing = atan2(incoming.x, -incoming.z)
+		if previous_shield > 0 and player.shield == 0:
+			shield_sound.play()
+		damage_time = 1.0
+		damage_indicator.visible = true
+	elif previous_player_id != player_id or player.health > previous_health or player.shield > previous_shield:
+		damage_time = 0.0
+		damage_indicator.visible = false
+	if has_bearing and damage_time > 0:
+		var angle := wrapf(damage_bearing - float(player.yaw), -PI, PI)
+		var side := roundi(angle / (PI * 0.5))
+		damage_indicator.text = ["FRONT", "RIGHT", "BEHIND", "LEFT"][posmod(side, 4)]
+		damage_indicator.offset_left = -35 + 80 * sin(angle)
+		damage_indicator.offset_top = -10 - 68 * cos(angle)
+	else:
+		damage_indicator.text = "TAKING FIRE"
+		damage_indicator.offset_left = -40
+		damage_indicator.offset_top = 52
+	previous_player_id = player_id
+	previous_health = player.health
+	previous_shield = player.shield
+	var team_id := 1 if player_id <= (Roster.SIDE if state.get("team_mode", false) else 1) else 2
+	if _team_id != team_id:
+		_team_id = team_id
+		var accent := TEAL if team_id == 1 else ORANGE
+		team_label.text = "TEAL" if team_id == 1 else "ORANGE"
+		team_label.add_theme_color_override("font_color", accent)
 		var fill := StyleBoxFlat.new()
-		fill.bg_color = _accent
+		fill.bg_color = accent
 		fill.set_corner_radius_all(3)
-		_hp_bar.add_theme_stylebox_override("fill", fill)
-		var bg := StyleBoxFlat.new()
-		bg.bg_color = Color(0.2, 0.2, 0.22, 0.9)
-		bg.set_corner_radius_all(3)
-		_hp_bar.add_theme_stylebox_override("background", bg)
-	if _reload_bar:
-		var rf := StyleBoxFlat.new()
-		rf.bg_color = _accent
-		_reload_bar.add_theme_stylebox_override("fill", rf)
-	if _team_chip:
-		_team_chip.text = "ORANGE" if _accent == ORANGE else "TEAL"
-		_team_chip.add_theme_color_override("font_color", _accent)
-
-# ---------------------------------------------------------------------- update
-func _format_time(sec: float) -> String:
-	var s := int(max(0.0, sec))
-	return "%d:%02d" % [s / 60, s % 60]
-
-func _process(delta: float) -> void:
-	# hit marker fade runs regardless of binding
-	if _hit_t > 0.0:
-		_hit_t -= delta
-		_hitmarker.modulate.a = clamp(_hit_t / 0.18, 0.0, 1.0)
-
-	if _player != null and is_instance_valid(_player):
-		var hp: int = _player.get_health()
-		var maxhp: int = _player.get_max_health()
-		_hp_bar.max_value = maxhp
-		_hp_bar.value = hp
-		_hp_label.text = str(hp)
-		var frac := float(hp) / float(max(1, maxhp))
-		_hp_label.add_theme_color_override("font_color",
-			Color(0.95, 0.3, 0.3) if frac <= 0.25 else Color.WHITE)
-
-		var ammo: int = _player.get_ammo()
-		var mag: int = _player.get_magazine_size()
-		_ammo_label.text = "%d / %d" % [ammo, mag]
-		_ammo_label.add_theme_color_override("font_color",
-			Color(0.95, 0.3, 0.3) if ammo <= 5 else Color.WHITE)
-		var reloading: bool = _player.is_reloading()
-		_reload_bar.visible = reloading
-		if reloading:
-			_reload_bar.value = _player.get_reload_progress()
-
-		var awaiting: bool = _player.is_awaiting_respawn()
-		var dead_stuck: bool = _player.is_ready_to_respawn()
-		_respawn_box.visible = awaiting or dead_stuck
-		_crosshair.visible = not (awaiting or dead_stuck)
-		if awaiting:
-			_respawn_title.text = "ELIMINATED"
-			_respawn_sub.text = "Respawning in %d" % int(ceil(_player.get_respawn_remaining()))
-		elif dead_stuck:
-			_respawn_title.text = "ELIMINATED"
-			_respawn_sub.text = "waiting for respawn"
-
-	if _world != null and is_instance_valid(_world):
-		_timer_label.text = _format_time(_world.get_match_time())
-		var phase: int = _world.get_phase()
-		_phase_label.text = PHASE_NAMES.get(phase, "—")
-		_score_teal.text = str(_world.get_score(0))
-		_score_orange.text = str(_world.get_score(1))
+		health_bar.add_theme_stylebox_override("fill", fill)
+	health_bar.max_value = player.max_health
+	health_bar.value = player.health
+	health_label.text = str(player.health)
+	shield_bar.max_value = player.max_shield
+	shield_bar.value = player.shield
+	shield_label.text = str(player.shield)
+	ammo_label.text = "RELOADING" if player.reloading else "%d / %d" % [player.ammo, player.max_ammo]
+	map.show_squad(state)
+	score_mode.text = "TEAM DEATHMATCH   /   FIRST TO 75" if state.get("team_mode",false) else "COURTYARD   /   DUEL"
+	phase_label.text = PHASE_NAMES[state.phase]
+	capture_hint.visible = browser_document != null and controls_active and state.phase == 1 and browser_document.pointerLockElement == null
+	identity_label.visible = state.get("team_mode", false)
+	roster_panel.visible = identity_label.visible and Input.is_physical_key_pressed(KEY_TAB)
+	network_stats.visible = roster_panel.visible and state.get("predict_local", false)
+	if network_stats.visible:
+		var ack := float(state.get("input_ack_ms", -1))
+		var timing := "%d ms" % roundi(ack) if ack >= 0 else "waiting"
+		var pacing := ""
+		if state.get("frame_p95_ms", 0) > 0:
+			pacing = "    ·    95%% of frames ≤ %d ms" % state.frame_p95_ms
+		network_stats.text = "%d FPS%s    ·    Input acknowledgment %s\n%s" % [Engine.get_frames_per_second(), pacing, timing, browser_graphics]
+	if state.get("team_mode", false):
+		var humans := 0
+		for i in state.players.size():
+			var entry: Dictionary = state.players[i]
+			humans += int(entry.controller == 1)
+			if roster_panel.visible:
+				var role := "YOU" if i == player_id - 1 else ("PLAYER" if entry.controller == 1 else "BOT")
+				roster_rows[i].text = "%s   ·   %s" % [Roster.display(entry, i), role]
+		identity_label.text = "%s  /  %s     ·     %d HUMAN  /  %d BOT" % [Roster.NAMES[team_id - 1], Roster.display(player, player_id - 1), humans, Roster.TOTAL - humans]
+		phase_label.text = "TEAL   %d - %d   ORANGE" % [state.scores[0],state.scores[1]]
+		var life := []
+		for i in state.players.size():
+			life.append(state.players[i].health > 0)
+			var attacker: int = state.players[i].get("last_attacker", 0)
+			if last_life.size() == state.players.size() and last_life[i] and not life[i] and attacker in range(1, state.players.size() + 1):
+				var victim := Roster.display(state.players[i], i)
+				var line := "%s  eliminated  %s" % [Roster.display(state.players[attacker - 1], attacker - 1), victim]
+				if feed_time <= 0:
+					feed_lines.clear()
+				feed_lines.append(line)
+				if feed_lines.size() > 3:
+					feed_lines.remove_at(0)
+				feed.text = "\n".join(feed_lines)
+				feed_time = 2.4
+		last_life = life
+	result_label.text = ""
+	result_label.visible = state.phase == 2 and state.winner_id in [1, 2]
+	if result_label.visible:
+		result_label.text = "TEAL WINS" if state.winner_id == 1 else "ORANGE WINS"
+	elif state.phase == 2 and state.winner_id == 0:
+		result_label.visible = true
+		result_label.text = "DRAW"
+	crosshair.visible = state.phase == 1 and player.health > 0

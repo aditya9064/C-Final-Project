@@ -1,111 +1,103 @@
 #include "fireteam/Player.hpp"
+#include "fireteam/Rifle.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 namespace fireteam {
+namespace {
 
-Player::Player(Team team, Vector2 spawn)
-    : Entity(spawn, kMaxHealth), team_(team) {}
+constexpr float kPi = 3.14159265358979323846f;
+constexpr float kHalfPi = kPi / 2.0f;
 
-void Player::setMoveIntent(const Vector2& planarDir) { moveDir_ = planarDir; }
+}  // namespace
 
-void Player::setRunning(bool running) { running_ = running; }
+bool isValidPlayerInput(const PlayerInput& input) noexcept {
+  return std::isfinite(input.moveX) && std::isfinite(input.moveZ) &&
+         input.moveX >= -1.0f && input.moveX <= 1.0f &&
+         input.moveZ >= -1.0f && input.moveZ <= 1.0f &&
+         input.moveX * input.moveX + input.moveZ * input.moveZ <= 1.0001f &&
+         std::isfinite(input.yaw) && input.yaw >= -kPi && input.yaw <= kPi &&
+         std::isfinite(input.pitch) && input.pitch >= -kHalfPi &&
+         input.pitch <= kHalfPi;
+}
+
+Player::Player(Vector3 position, int maxHealth, float moveSpeed)
+    : Entity(position, maxHealth), moveSpeed_(moveSpeed),
+      weapon_(std::make_unique<Rifle>()) {
+  if (!std::isfinite(moveSpeed_) || moveSpeed_ < 0.0f) {
+    throw std::invalid_argument("moveSpeed must be finite and non-negative");
+  }
+}
+
+void Player::applyDamage(int amount) {
+  if (amount <= 0) {
+    return;
+  }
+  const int absorbed = std::min(shield_, amount);
+  shield_ -= absorbed;
+  Entity::applyDamage(amount - absorbed);
+}
+
+bool Player::applyInput(const PlayerInput& input, float deltaSeconds) {
+  if (!std::isfinite(deltaSeconds) || deltaSeconds < 0.0f) {
+    throw std::invalid_argument("deltaSeconds must be finite and non-negative");
+  }
+  if (!isValidPlayerInput(input)) {
+    throw std::invalid_argument("Player input contains invalid movement or aim");
+  }
+  if (!isAlive()) {
+    return false;
+  }
+
+  yaw_ = input.yaw;
+  pitch_ = input.pitch;
+  crouching_ = input.crouch;
+
+  const float sinYaw = std::sin(yaw_);
+  const float cosYaw = std::cos(yaw_);
+  const Vector3 right{cosYaw, 0.0f, sinYaw};
+  const Vector3 forward{sinYaw, 0.0f, -cosYaw};
+  const Vector3 movement = right * input.moveX + forward * input.moveZ;
+  const bool running = input.sprint && input.moveZ > 0.5f && !crouching_ &&
+                       !input.firePressed && !input.reloadPressed && !weapon_->reloading();
+  const float pace = crouching_ ? kCrouchSpeedFactor : (running ? 1.45f : 1.0f);
+  position_ += movement * (moveSpeed_ * pace * deltaSeconds);
+
+  return input.firePressed;
+}
+
+void Player::applyVerticalMotion(bool jump, float deltaSeconds) {
+  if (!std::isfinite(deltaSeconds) || deltaSeconds < 0.0f) {
+    throw std::invalid_argument("deltaSeconds must be finite and non-negative");
+  }
+  if (jump && grounded_) {
+    verticalVelocity_ = 5.5f;
+    grounded_ = false;
+  }
+  verticalVelocity_ -= 9.8f * deltaSeconds;
+  position_.y += verticalVelocity_ * deltaSeconds;
+}
+
+void Player::resolveVerticalMotion(float desiredY, float resolvedY, float deltaSeconds) {
+  if (deltaSeconds == 0.0f) return;
+  constexpr float tolerance = 0.00001f;
+  const bool landed = verticalVelocity_ < 0.0f && resolvedY > desiredY + tolerance;
+  const bool hitCeiling = verticalVelocity_ > 0.0f && resolvedY < desiredY - tolerance;
+  if (landed || hitCeiling) {
+    grounded_ = landed;
+    verticalVelocity_ = 0.0f;
+  } else {
+    grounded_ = false;
+  }
+}
 
 void Player::update(float deltaSeconds) {
-  // Mirror GameWorld's contract: ignore non-positive / non-finite steps rather
-  // than integrate garbage.
-  if (!(deltaSeconds > 0.0f) || !std::isfinite(deltaSeconds)) {
-    velocity_ = Vector2{0.0f, 0.0f};
-    return;
+  if (!std::isfinite(deltaSeconds) || deltaSeconds < 0.0f) {
+    throw std::invalid_argument("deltaSeconds must be finite and non-negative");
   }
-
-  // Death is detected HERE, not pushed in: the combat system (Khushal, #8/#9)
-  // only ever calls Entity::applyDamage(), so Player reacts to its own health
-  // reaching 0 on the next tick -- exactly the pattern Entity.hpp prescribes.
-  if (!isAlive() && !killed_) {
-    onKilled();
-  }
-
-  // Timers advance even while dead (respawn) or standing (reload).
-  if (reloading_) {
-    reloadLeft_ -= deltaSeconds;
-    if (reloadLeft_ <= 0.0f) {
-      reloading_ = false;
-      reloadLeft_ = 0.0f;
-      ammo_ = kMagazineSize;
-    }
-  }
-  if (respawnLeft_ > 0.0f) {
-    respawnLeft_ = std::max(0.0f, respawnLeft_ - deltaSeconds);
-  }
-
-  // A dead or respawning player does not move.
-  if (!isAlive() || awaitingRespawn()) {
-    velocity_ = Vector2{0.0f, 0.0f};
-    return;
-  }
-
-  if (moveDir_.lengthSquared() > 0.0f) {
-    velocity_ = moveDir_.normalized() * speed();
-  } else {
-    velocity_ = Vector2{0.0f, 0.0f};
-  }
-  // Standalone integration; the Godot adapter overwrites with the post-collision
-  // position after move_and_slide().
-  position_ += velocity_ * deltaSeconds;
-}
-
-float Player::reloadProgress() const {
-  if (!reloading_) return 1.0f;
-  return std::clamp(1.0f - reloadLeft_ / kReloadSeconds, 0.0f, 1.0f);
-}
-
-bool Player::canFire() const {
-  return isAlive() && !awaitingRespawn() && !reloading_ && ammo_ > 0;
-}
-
-bool Player::fire() {
-  if (!canFire()) return false;
-  --ammo_;
-  return true;
-}
-
-void Player::reload() {
-  if (reloading_ || !isAlive() || awaitingRespawn()) return;
-  if (ammo_ >= kMagazineSize) return;
-  reloading_ = true;
-  reloadLeft_ = kReloadSeconds;
-}
-
-void Player::onKilled() {
-  if (killed_) return;  // idempotent; normally called automatically from update()
-  killed_ = true;
-  respawnLeft_ = kRespawnSeconds;
-  reloading_ = false;
-  reloadLeft_ = 0.0f;
-  moveDir_ = Vector2{0.0f, 0.0f};
-  velocity_ = Vector2{0.0f, 0.0f};
-}
-
-PlayerSnapshot Player::snapshot() const {
-  PlayerSnapshot s;
-  s.x = position().x;
-  s.z = position().y;  // model's Vector2.y is the world Z ground axis
-  s.yaw = yaw_;
-  s.health = health();
-  s.ammo = ammo_;
-  s.team = team_;
-  s.firing = false;  // set per-shot by the caller; not part of persistent state
-  return s;
-}
-
-void Player::applyRemoteState(const PlayerSnapshot& s) {
-  setPosition(Vector2{s.x, s.z});
-  yaw_ = s.yaw;
-  ammo_ = s.ammo;
-  team_ = s.team;
-  // Health flows through applyDamage() on the authoritative side, not here.
+  weapon_->update(deltaSeconds);
 }
 
 }  // namespace fireteam

@@ -5,11 +5,12 @@
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-blue.svg)
 ![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
 
-A real-time, team-based tactical shooter for small LAN groups — built as our
-CSC2210 (Procedural and Object-Oriented C++) final project. Host a match
-with your friends over a local network, fill empty slots with AI bots, and
-fight it out with hitscan weapons and (stretch goal) physics-based
-grenades.
+Fireteam: Skirmish is a C++20 and Godot first-person game for desktop browsers and native LAN play. The default map,
+**Strike Yard**, is a 10v10 team deathmatch at Northline Engine Works. Its 104 × 68 m
+rail terminal has a walk-through engine hall, a service road under the gantry,
+and a rail siding. Two ramps connect the raised loading dock to the street. Select **Deploy**
+in the native game for solo play, or **Create lobby** in a browser to invite friends to a private match.
+**Switch to Courtyard duel** opens the original two-player arena.
 
 > **Course:** CSC2210 Procedural and Object-Oriented C++ — Dr. Chibuzo Ukegbu
 > **Team:** Aditya Miriyala, Khushal Lingamaneni, Koushik Cherukuri
@@ -26,62 +27,43 @@ grenades.
 - [Testing](#testing)
 - [Development workflow](#development-workflow)
 - [Roadmap](#roadmap)
-- [Team and contributions](#team-and-contributions)
 - [Documentation](#documentation)
 - [License](#license)
 
 ## About
 
-Friend groups who want a quick, casual team shootout don't have a
-lightweight way to do it themselves — commercial games assume matchmaking
-infrastructure or a dedicated server, which is overkill for "a few people on
-the same Wi-Fi for twenty minutes." **Fireteam: Skirmish** solves that: two
-or more human players connect directly over LAN, and AI bots fill any
-remaining slots so a match is never blocked on having exactly the "right"
-number of people.
+**Fireteam: Skirmish** is a small 3D first-person LAN shooter. Its core goal
+is a playable two-player match in one compact arena: first-person movement
+and mouse-look, one hitscan rifle, 3D hit detection, health, elimination,
+and a match result. The host owns authoritative match state; ENet carries
+the messages between instances. Strike Yard expands this into two teams of ten. Humans choose a team and a tag. The admin starts the match and bots fill open slots on both teams. Each browser lobby has its own roster, admin and simulated world.
 
 Full project rationale, scope, and design justification are in the
-[project proposal](docs/proposal.pdf).
+[project proposal](docs/proposal.md) ([PDF](docs/proposal.pdf)).
 
 ## Features
 
 ### Core (required to work)
-- Real-time networked gameplay over LAN (2+ human players) via ENet
-- Player movement, aiming, and a hitscan weapon
-- Hit detection and damage, synced consistently across clients
-- Win condition when one side/player remains
+- Real-time networked gameplay for two human players over LAN via ENet
+- 3D first-person movement and mouse-look in one compact arena
+- One hitscan rifle, 3D hit detection, health and elimination
+- 100 shield and 100 health per player; shield absorbs damage first
+- Host-authoritative match result, replicated to both players
+- Separate solo match against one patrol-and-engage bot
+- 10v10 team lobby with bot backfill, team selection, player tags and mid-round joining
+- Team score to 75, four-second respawns, and no team-mode friendly fire
+- Host-authoritative thrown grenades with physics, blast falloff, and cover
 - Clean OOP structure: polymorphic `Entity` hierarchy, RAII-wrapped
   networking, explicit `GameState` state machine
 
-### Implemented beyond the core
-- **3D combat subsystem** - hitscan resolution with cover checks, grenades
-  with projectile physics, and AI bots (`Combat`, `Grenade`, `Projectile`,
-  `Bot`), built on a `Vector3` math type
-- **First-person 3D client** - the local player gets a first-person camera
-  and weapon; other players appear as rigged, animated full-body operators
-- **Operator character models** - team-coloured teal/orange operatives
-  (CC0 base meshes tailored to the project's turnaround reference) with
-  locomotion and death animations, plus procedural SMG/carbine props
-- **Player HUD** - health, ammo, team, match timer and score, a crosshair,
-  and authoritative team-spawn respawn
-
-### Stretch goals (still open)
-- Full 5v5 / larger-scale matches
-- Sound, further HUD polish, multiple maps
+### Stretch goals
+- Persistent multi-room hosting
 
 ## Demo
 
-> 🚧 **Coming soon.** A gameplay demo (recording + screenshots) will be
-> added here once core features are implemented and playable end-to-end —
-> we're not going to fake footage of a game that doesn't exist yet. Check
-> back around Check-in 2 / the readiness check milestone.
+![Orange's view of the 10v10 browser match, with both team rosters open](docs/evidence/strike-yard-10v10.jpg)
 
-What does exist is the **3D client**: the Godot arena environment, the
-team-coloured operator characters, a first-person local player, and the
-match HUD. Arena screenshots and QA reports are in
-[`godot/qa/arena_final_candidate/`](godot/qa/arena_final_candidate/README.md).
-
-![Arena overview (Godot 4.7, environment only)](godot/qa/arena_final_candidate/final/overview.jpg)
+Two desktop browser clients joined the same public match as LYRA and ORBIT. The roster shows the remaining 18 seats occupied by bots.
 
 ## Architecture
 
@@ -91,36 +73,27 @@ match HUD. Arena screenshots and QA reports are in
 classDiagram
     class Entity {
         <<abstract>>
-        +Vector2 position
+        +Vector3 position
         +int health
         +update()
     }
     class Player {
         +Weapon* weapon
         +bool isLocal
-        +handleInput()
+        +readInput()
         +fire()
     }
     class Bot {
-        +AIState state
-        +decide()
-    }
-    class Projectile {
-        +Vector2 velocity
-        +applyPhysics()
+        +think()
     }
     class Weapon {
         <<abstract>>
         +fire()
     }
     class Rifle
-    class Grenade
-
     Entity <|-- Player
-    Entity <|-- Bot
-    Entity <|-- Projectile
+    Bot ..> Player : controls in solo mode
     Weapon <|-- Rifle
-    Weapon <|-- Grenade
     Player "1" *-- "1" Weapon : has-a (composition)
 
     class NetworkManager {
@@ -132,10 +105,16 @@ classDiagram
         +entities()
         +addEntity()
         +update()
+        +checkHits()
+    }
+    class Renderer {
+        +Camera3D camera
+        +draw(GameWorld)
     }
 
     GameWorld "1" *-- "*" Entity : owns
     GameWorld --> NetworkManager : uses
+    Renderer --> GameWorld : reads
 ```
 
 We use **composition** for `Player`-has-a-`Weapon` (weapons are swappable,
@@ -144,43 +123,37 @@ hierarchy, since polymorphic dispatch over one container of entities is the
 natural fit for a single game-update loop. See
 [docs/proposal.md](docs/proposal.md#3-design-sketch) for the full rationale.
 
-`NetworkManager` currently wraps ENet host lifetime with RAII and exposes
-server creation, client connection, server broadcast, client-to-server send,
-and connection/disconnection/packet events. It carries opaque payload bytes;
-application-message framing and validation belong to the game protocol,
-which is not implemented yet. A localhost integration test connects separate
-server/client managers and exchanges packets.
 Implemented foundation: `GameWorld` owns entities with `unique_ptr`, updates
 living entities, then removes dead ones. Adding a null entity or updating
 with negative/non-finite elapsed time throws `std::invalid_argument`.
 References to removed entities must not be used after an update.
-The renderer will read entity data rather than calling `Entity::render()`;
-gameplay has no SFML dependency.
+The renderer reads entity data rather than calling `Entity::render()`, and
+the gameplay core does not depend on Godot.
 
 `GameState` starts in `MatchPhase::Lobby` and permits only the cycle
 Lobby -> InGame -> MatchOver -> Lobby. Illegal transitions throw
-`std::logic_error` without changing the phase. Player-count checks and
-winner detection are future work in #11, not implemented by this skeleton.
+`std::logic_error` without changing the phase. `MatchSession` handles two-player
+joining, host-authoritative movement/health, elimination, rematches, and
+disconnects. The Godot `FireteamSession` extension delegates movement collision
+to Godot physics while keeping match rules in C++. `Vector3` supplies the 3D math
+used by entity positions and movement; `Vector2` remains available for
+genuinely 2D uses such as HUD layout.
 
-### How combat works
+`Player` derives from `Entity` and applies validated, frame-rate-independent
+movement in player-relative X/Z directions, plus yaw and pitch. Each player
+owns a rifle with host-controlled ammunition, reload and cooldown.
+`godot/scripts/game.gd` connects input and a first-person camera; the C++
+extension resolves player motion against the arena. The host casts shots from
+authoritative positions and validated aim, with arena cover blocking hits.
 
-Hit detection runs in **3D** even though entities stand on a 2D ground
-plane (`Vector2` x/z), so cover height matters:
-
-- **`Weapon` / `Rifle`** — abstract `Weapon` base with a fire cooldown;
-  `Rifle` fires a hitscan `Shot` (origin, direction, range, damage).
-  Elapsed time is validated (`Time.hpp`): negative or non-finite values throw
-  `std::invalid_argument` without changing the cooldown.
-- **`Combat`** — `resolveShot` finds the closest entity a shot hits. Bodies
-  are cylinders, cover is axis-aligned boxes (`CoverBox`), and a shot stops
-  at the first cover box. Standing (eyes 1.63 m) you can shoot over low
-  cover (1.28 m); crouching, or tall cover (2.10 m), blocks the shot. Also
-  provides line-of-sight checks and grenade blast damage.
-- **`Bot`** — an `Entity` with a Patrol/Engage state machine: walks a
-  waypoint route, switches to Engage when it can see a target, and fires
-  slower than a player (`BOT_FIRE_COOLDOWN` = 0.6 s).
-- **`Grenade` / `Projectile`** — a thrown projectile with gravity, bounces
-  off the ground, a 3 s fuse, and blast damage that falls off with distance.
+`NetworkProtocol` defines versioned, fixed-size, little-endian messages for
+client movement, aim, and fire input, plus the host's two-player match
+snapshot. Encoders and decoders validate ranges, player health, IDs, packet
+headers, and malformed data before accepting it. The ENet transport wrapper
+from [PR #17](https://github.com/aditya9064/C-Final-Project/pull/17) is integrated
+with `MatchSession`. Host is player 1, the sole client is player 2. Client
+messages carry controls, never trusted transforms or health. See
+[the Godot C++ integration guide](godot/cpp/README.md).
 
 ### Match state machine
 
@@ -193,37 +166,37 @@ stateDiagram-v2
     MatchOver --> [*]: quit
 ```
 
-### Network data flow (a shot being fired)
+### Host-authoritative network data flow (a shot being fired)
 
 ```mermaid
 sequenceDiagram
-    participant P1 as Player 1 (local client)
-    participant N1 as NetworkManager (Client 1)
-    participant N2 as NetworkManager (Client 2)
-    participant P2 as Player 2 (remote, on Client 2)
+    participant P1 as Player 1 (host)
+    participant N1 as NetworkManager (host)
+    participant N2 as NetworkManager (joining client)
+    participant P2 as Player 2 (joining client)
 
-    P1->>P1: Input: fire weapon
-    P1->>N1: serialize FireEvent
-    N1->>N2: send packet (ENet, UDP)
-    N2->>P2: apply damage, update health
-    N2-->>N1: state sync / ack
-    N1-->>P1: confirm hit (UI update)
+    P2->>N2: Input: fire request
+    N2->>N1: Send request (ENet)
+    N1->>N1: Validate shot and update match state
+    N1-->>N2: Replicate health and match state
+    N1->>P1: Update host world
+    N2->>P2: Update client world
 ```
 
 ### Client/server component overview
 
 ```mermaid
 flowchart LR
-    subgraph ClientA [Client A]
+    subgraph Host [Host]
         InputA[Input] --> PlayerA[Player]
         PlayerA --> WorldA[GameWorld]
-        WorldA --> RendererA[Renderer / SFML]
-        WorldA <--> NetA[NetworkManager]
+        WorldA --> RendererA[Renderer / Godot]
+        WorldA <--> NetA[NetworkManager / authority]
     end
-    subgraph ClientB [Client B]
+    subgraph Client [Joining client]
         InputB[Input] --> PlayerB[Player]
         PlayerB --> WorldB[GameWorld]
-        WorldB --> RendererB[Renderer / SFML]
+        WorldB --> RendererB[Renderer / Godot]
         WorldB <--> NetB[NetworkManager]
     end
     NetA <-->|ENet over UDP| NetB
@@ -235,18 +208,18 @@ flowchart LR
 |---|---|---|
 | Language | C++20 | Course requirement |
 | Build | CMake 3.16+ with `FetchContent` | One build system works across Windows/macOS/Linux with no manual dependency installs |
-| Rendering/window/input | [SFML](https://www.sfml-dev.org/) 2.6.2 | Gentle learning curve, strong OOP fit, team's first graphics library |
+| Rendering/window/input | [Godot](https://godotengine.org/) 4.7 with C++ GDExtension | Reuses Koushik's 3D arena; gameplay and ENet remain C++ |
 | Networking | [ENet](http://enet.bespin.org/) 1.3.18 | Purpose-built for real-time game networking (sequencing/reliability over UDP), much smaller surface than general-purpose async I/O libraries |
 | Testing | [doctest](https://github.com/doctest/doctest) 2.4.11 | Header-only, fast to compile, fast to run in CI |
-| 3D client (arena, operator characters, first-person player, HUD) | [Godot](https://godotengine.org/) 4.7 Forward+ + [Blender](https://www.blender.org/) 4.2 asset pipeline | The arena (walls, canopy, standing-vs-crouching cover) is inherently 3D, which SFML cannot render; Godot adds 3D physics raycasts for cover tests and drives the rigged operator characters. C++ gameplay is exposed to the Godot client through GDExtension. See [docs/rendering-architecture.md](docs/rendering-architecture.md). |
 
 ## Getting started
 
 ### Prerequisites
 - CMake ≥ 3.16
 - A C++20 compiler (recent MSVC, GCC, or Clang)
+- Python 3 (Godot binding generator) and Godot 4.7 standard edition
 - Internet connection on first configure (CMake `FetchContent` downloads
-  SFML, ENet, and doctest source)
+  godot-cpp, ENet, and doctest source)
 
 ### Build
 
@@ -260,56 +233,82 @@ cmake --build build --config Release --parallel
 ### Run
 
 ```bash
-# macOS / Linux
-./build/fireteam_skirmish
-
-# Windows (Visual Studio generator)
-build\Release\fireteam_skirmish.exe
+# Replace <godot> with your Godot 4.7 executable.
+<godot> --headless --path godot --editor --import --quit
+<godot> --path godot -- --host --port 27770
+# Run a second instance (or use the host's LAN IP on a second computer).
+<godot> --path godot -- --join 127.0.0.1 --port 27770
 ```
 
-This currently runs a **build/dependency smoke test** (opens a window,
-draws a placeholder shape, initializes networking) rather than the full
-game — see [Roadmap](#roadmap) for what's implemented so far.
+The Courtyard duel has LAN and solo controls, first-person WASD/mouse input,
+host-side arena collision, replicated players, health, match state, and a
+host rematch control. The local soldier is hidden in first person and the
+remote player uses a supplied teal or orange soldier model. An animated
+first-person arms-and-weapon model follows the camera. Hold left-click for sustained
+rifle fire, hold right-click to aim through the iron sights, R reloads, G throws a grenade,
+Space jumps, Shift sprints forward, and holding C or Ctrl crouches.
+Confirmed shots produce a short moving tracer and gunshot sound. A distinct tone
+confirms damage to an opponent. Grenades have a brief
+explosion effect. The HUD, adapted from Koushik's PR #20,
+shows replicated health, team, phase, winner, a crosshair, and confirmed damage
+dealt to opponents. These visuals
+now accompany host-authoritative rifle fire. The rifle has a 30-round magazine,
+a two-second reload with unlimited spare ammunition, and a 0.12-second shot
+cooldown. Players have 100 shield and 100 health; shield does not regenerate
+before a new match. Remote soldiers carry rifles and play movement, firing,
+and reload animations based on replicated state. Crouch transitions smoothly
+but still uses a compressed model rather than a dedicated crouch animation. Asset attribution and license
+details are in [the Godot integration guide](godot/cpp/README.md). The older
+raylib smoke test is preserved behind
+`-DFIRETEAM_BUILD_LEGACY_SMOKE=ON`; core-only tests can use
+`-DFIRETEAM_BUILD_GODOT=OFF`.
 
-#### Combat demo
+In Strike Yard, choose Teal, Orange or Auto-assign and enter an optional tag of up to ten letters, numbers, dashes or underscores. The top HUD shows your team and tag, both scores and how many bots are playing. Hold **Tab** to view both rosters. Browser players also see their FPS and the time between sending an input and receiving its acknowledgment. The first team to reach 75 eliminations wins. Players respawn after four seconds with full health and shield.
 
-`fireteam_combat_demo` is a small first-person 3D window for trying the
-combat code by hand (it's a test program, not the game). All hit detection,
-damage, cover and bot AI come from `fireteam_core`; only the movement,
-camera and drawing are made up for the demo.
+The native **Deploy** button starts a round with 19 bots. **Play over LAN** opens the native host and join controls. Friends can join either team. Their seats return to bots when they leave.
+
+### Browser multiplayer
+
+Choose your team and tag, then select **Create lobby**. As its admin, you get a six-character room code and a **Copy invite** button. Friends can open the invite or enter the code and select **Join lobby**. Each waiting room lists the humans on both teams. Empty seats stay open until the admin presses **Start match**, when bots fill the remaining places for 10v10.
+
+Friends joining a running round take over a bot on their chosen team. The admin controls rematches. If the admin leaves, the longest-connected remaining player becomes admin. The room closes when its last human leaves. Desktop browsers need WebGL 2, a mouse and a keyboard.
+
+To host, build the native extension as above and install the Godot 4.7 web export templates and Node.js 18 or newer. Export from the repository root.
 
 ```bash
-# macOS / Linux
-./build/fireteam_combat_demo
-
-# Windows (Visual Studio generator)
-build\Release\fireteam_combat_demo.exe
+mkdir -p build-web
+<godot> --headless --path godot --editor --import --quit
+<godot> --headless --path godot --export-release Web ../build-web/index.html
 ```
 
-Controls: **WASD** move, **mouse** look, **left click** fire, **C** crouch
-(hold), **R** reset everyone's health, **Esc** quit. Bots are blue while
-patrolling and turn red when they can see you.
+Run the game host and web server in separate terminals.
+
+```bash
+<godot> --headless --path godot res://scenes/web_host.tscn
+node web/serve.mjs
+```
+
+Open `http://127.0.0.1:8080` and select **Create lobby**. To share a temporary HTTPS address, run the following in another terminal with Cloudflare Tunnel installed. Share its printed address and keep all three processes running.
+
+```bash
+cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080
+```
+
+The Node server serves the exported files and proxies same-origin `/game` WebSocket connections to the simulation. `PORT` sets the HTTP port. To change the match port, pass `-- --web-port=28782` to the Godot host and set `FIRETEAM_MATCH_PORT=28782` for Node. For a host playing on localhost, pass `--public-url=https://your-game-host` after Godot’s `--` so copied invites use the public address. Players can enter the browser lobby and copy an invite before the arena downloads. Each team shows who is loading and who is ready. If the admin starts while someone is loading, the lobby waits for all currently seated players and enters the round automatically. **Graphics → Automatic** selects the optimized Godot graphics profile for integrated, software and unidentified graphics adapters. Players can also choose **Laptop** or **Full detail** before joining. Both modes use the original textured arena, animated characters and weapon, and require WebGL 2. The Laptop profile reduces mesh complexity and adjusts 3D resolution to the measured frame time. Use **WASD** to move, **mouse or arrow keys** to aim, and **left click or F** to fire. The full-detail arena download is about 109 MiB with gzip. The host confirms hits, scores and positions, and sends 20 snapshots per second.
 
 ## Project structure
 
 ```
 c-final-project/
 ├── .github/            CI workflow, issue/PR templates
-├── art/references/      Where to put arena concept-art references (images not committed)
-├── assets/             Game assets (sprites, fonts, sounds) as they're added
-├── demo/                Combat demo (first-person 3D test window, not the game)
-├── docs/                proposal, AI-use log, evidence (tests/memory diagnostics),
-│                        rendering-architecture.md
-├── godot/               Godot 4.7 3D arena environment (standalone project; see godot/README.md)
+├── assets/             Game assets (models, textures, fonts, sounds) as added
+├── docs/                proposal, AI-use log, evidence (tests/memory diagnostics)
 ├── include/fireteam/    Public headers
+├── godot/               Arena, gameplay UI, C++ extension, integration tests
 ├── src/                 Implementation (.cpp)
 ├── tests/                doctest-based test suite
 └── CMakeLists.txt        Build configuration (FetchContent for all dependencies)
 ```
-
-The Godot arena is **not** built by CMake and does not affect `fireteam_skirmish`
-or the tests; it needs only a Godot 4.7 download — see
-[godot/README.md](godot/README.md) for how to run it.
 
 ## Testing
 
@@ -317,11 +316,6 @@ or the tests; it needs only a Godot 4.7 download — see
 cd build
 ctest --output-on-failure
 ```
-
-The suite currently runs **151 doctest cases / 669 assertions**, covering both
-the C++ gameplay core (`Vector2`, `Vector3`, `Entity`, `GameWorld`,
-`GameState`, `Player`, `NetworkManager`) and the combat subsystem (`Weapon`,
-`Rifle`, `Combat`, `Grenade`, `Bot`, delta-time validation).
 
 Our test plan (normal, boundary/empty, invalid-input, and failure-condition
 cases) is documented in
@@ -333,8 +327,8 @@ test-evidence table will be added under `docs/` as they're produced.
 
 - `main` — always buildable/demoable, protected, merges only via reviewed PR
 - `develop` — integration branch for finished feature work
-- `feature/networking`, `feature/rendering`, `feature/combat` — long-lived
-  branches matching subsystem ownership (see below)
+- Short-lived `feature/*` task branches start from `develop` and merge back
+  after review and passing checks
 
 ```mermaid
 gitGraph
@@ -342,16 +336,11 @@ gitGraph
     branch develop
     checkout develop
     commit id: "scaffold"
-    branch feature/networking
-    checkout feature/networking
-    commit id: "enet wrapper"
+    branch feature/task
+    checkout feature/task
+    commit id: "tested task"
     checkout develop
-    branch feature/rendering
-    checkout feature/rendering
-    commit id: "sfml window"
-    checkout develop
-    merge feature/networking
-    merge feature/rendering
+    merge feature/task
     checkout main
     merge develop tag: "Check-in 1"
 ```
@@ -362,8 +351,8 @@ Full conventions (commit style, review expectations, code style) are in
 | Area | Owner |
 |---|---|
 | Core engine, game loop, `NetworkManager` | Aditya Miriyala |
-| Rendering, player movement/input, HUD | Koushik Cherukuri |
-| Combat systems, hit detection, AI bots, grenade physics | Khushal Lingamaneni |
+| Godot arena, 3D rendering, characters, visual design | Koushik Cherukuri |
+| Weapons, 3D hit detection, optional bots/grenade | Khushal Lingamaneni |
 
 (Everyone writes tests for their own subsystem and reviews teammates' PRs,
 per the course's teamwork requirement — ownership above is primary
@@ -373,32 +362,21 @@ responsibility, not exclusive access.)
 
 | Week | Milestone |
 |---|---|
-| 9 | Proposal finalized; repo + CMake skeleton; SFML/ENet intro tutorials |
-| 10 (Check-in 1) | Local 2-player movement + rendering; first unit tests; networking integration begins |
-| 11 | Player movement synced across machines; hit detection begins |
-| 12 (Check-in 2) | Full core loop playable end-to-end; memory diagnostics run |
-| 13 | Stretch goals (bots / grenade physics) as time allows |
+| 9 | Proposal and repository foundation |
+| 10 (Check-in 1) | Local 3D arena, first-person movement/look, initial unit tests |
+| 11 | Two instances exchange player state; hit detection and damage integrated |
+| 12 (Check-in 2) | Two-player core match playable; memory diagnostics run |
+| 13 | Stabilize core; optional goals only if required features are reliable |
 | 14 (Readiness check) | Fresh-clone build test using only this README; demo rehearsal |
 | 15 | Final polish, report, slides, submission |
-
-## Team and contributions
-
-| Area | Owner | Issues |
-|---|---|---|
-| Core math, world and networking - `Vector2`/`Entity` base classes, `GameWorld`/`GameState` skeleton, ENet `NetworkManager`, match phases | Aditya Miriyala ([@aditya9064](https://github.com/aditya9064)) | #2, #3, #4, #10, #11 |
-| Combat - `Weapon`/`Rifle` hitscan, cover checks, grenades and projectiles, AI bots | Khushal Lingamaneni ([@KhushalLingamaneni](https://github.com/KhushalLingamaneni)) | #8, #9, #12, #13 |
-| 3D rendering, characters, player and HUD - Godot arena and Blender asset pipeline, operator character models, game window and main loop, first-person `Player`, match HUD | Koushik Cherukuri ([@cherukuri-k](https://github.com/cherukuri-k)) | #5, #6, #7 |
-
-Per-change AI assistance is logged in [docs/ai-use-log.md](docs/ai-use-log.md).
 
 ## Documentation
 
 - [Project proposal (PDF)](docs/proposal.pdf) / [source](docs/proposal.md)
 - [AI use log](docs/ai-use-log.md)
 - [Contributing / branching conventions](CONTRIBUTING.md)
-- [Rendering architecture: SFML program vs Godot arena, integration options](docs/rendering-architecture.md)
-- [Godot arena: run, dimensions, cover tests, presets](godot/README.md) · [asset pipeline](godot/pipeline/README.md) · [asset licences](godot/assets/MANIFEST.md) · [QA evidence](godot/qa/arena_final_candidate/README.md)
 
 ## License
 
-[MIT](LICENSE)
+Project code is licensed under [MIT](LICENSE). Assets have separate
+[attribution and license terms](godot/cpp/README.md#asset-attribution).

@@ -6,6 +6,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -18,6 +19,8 @@ enum class NetworkEventType { Connected, Disconnected, PacketReceived };
 struct NetworkEvent {
   NetworkEventType type;
   std::vector<std::uint8_t> payload;
+  // Assigned locally by the transport, not supplied in a packet.
+  std::uint64_t peerId = 0;
 };
 
 class NetworkManager {
@@ -36,11 +39,16 @@ class NetworkManager {
   void broadcast(std::span<const std::uint8_t> payload, bool reliable = true);
   void sendToServer(std::span<const std::uint8_t> payload,
                     bool reliable = true);
+  void sendToPeer(std::uint64_t peerId, std::span<const std::uint8_t> payload,
+                  bool reliable = true);
 
   // Poll one event. timeoutMs == 0 is non-blocking.
   std::optional<NetworkEvent> pollEvent(std::uint32_t timeoutMs = 0);
 
   void flush();
+  // Immediately notify peers and release their slots; the host remains usable.
+  void disconnect();
+  void disconnectPeer(std::uint64_t peerId);
   bool isServer() const { return isServer_; }
   std::uint16_t port() const { return port_; }
 
@@ -52,6 +60,7 @@ class NetworkManager {
   using HostPtr = std::unique_ptr<ENetHost, HostDeleter>;
 
   static std::shared_ptr<Runtime> acquireRuntime();
+  void requireHost() const;
   NetworkManager(std::shared_ptr<Runtime> runtime, HostPtr host,
                  ENetPeer* serverPeer, bool isServer, std::uint16_t port);
 
@@ -60,6 +69,8 @@ class NetworkManager {
   ENetPeer* serverPeer_;  // non-owning; owned by host_
   bool isServer_;
   std::uint16_t port_;
+  std::unordered_map<ENetPeer*, std::uint64_t> peerIds_;
+  std::uint64_t nextPeerId_ = 2;
 };
 
 }  // namespace fireteam

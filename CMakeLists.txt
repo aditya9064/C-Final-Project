@@ -12,16 +12,20 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE)
 
 include(FetchContent)
 
-# --- SFML: rendering, window, input -------------------------------------
+option(FIRETEAM_BUILD_LEGACY_SMOKE "Build the earlier raylib dependency smoke test" OFF)
+option(FIRETEAM_BUILD_GODOT "Build the C++ Godot gameplay extension" ON)
+
+# --- raylib: 3D rendering, window, input --------------------------------
+if(FIRETEAM_BUILD_LEGACY_SMOKE)
 FetchContent_Declare(
-  SFML
-  GIT_REPOSITORY https://github.com/SFML/SFML.git
-  GIT_TAG 2.6.2
+  raylib
+  GIT_REPOSITORY https://github.com/raysan5/raylib.git
+  GIT_TAG 5.5
   GIT_SHALLOW TRUE
 )
-set(SFML_BUILD_AUDIO FALSE CACHE BOOL "" FORCE)
-set(SFML_BUILD_NETWORK FALSE CACHE BOOL "" FORCE)
-set(BUILD_SHARED_LIBS TRUE CACHE BOOL "" FORCE)
+set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(raylib)
+endif()
 
 # --- ENet: lightweight UDP networking for real-time multiplayer ---------
 FetchContent_Declare(
@@ -31,44 +35,52 @@ FetchContent_Declare(
   GIT_SHALLOW TRUE
 )
 
-FetchContent_MakeAvailable(SFML enet)
+FetchContent_MakeAvailable(enet)
+set_target_properties(enet PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # --- Game logic library ----------------------------------------------------
 # Everything that is NOT main() lives here, so the executable and the test
-# binary can both link it without compiling the same sources twice. Core
-# gameplay and networking code stays independent of SFML, making it testable
-# without opening a graphics window. Combat (Khushal, #8/#9/#12/#13) and the
-# player model (Koushik, #6) both live here alongside networking (Aditya, #4).
+# binary can both link it without compiling the same sources twice. Keeping
+# gameplay code free of raylib/ENet where possible also makes it unit-testable
+# without opening a window or a socket.
 add_library(fireteam_core STATIC
   src/Vector2.cpp
   src/Vector3.cpp
   src/Entity.cpp
-  src/NetworkManager.cpp
-  src/GameWorld.cpp
-  src/GameState.cpp
-  src/Player.cpp  # issue #6 (Koushik): player movement/ammo/respawn model
+  src/Player.cpp
+  src/Bot.cpp
+  src/TeamLobby.cpp
+  src/TeamMatch.cpp
+  src/TeamSession.cpp
   src/Weapon.cpp
   src/Rifle.cpp
-  src/Combat.cpp
-  src/Grenade.cpp
-  src/Projectile.cpp
-  src/Bot.cpp
+  src/NetworkProtocol.cpp
+  src/NetworkManager.cpp
+  src/MatchSession.cpp
+  src/GameWorld.cpp
+  src/GameState.cpp
 )
 # PUBLIC: anyone linking fireteam_core also gets this include path.
-target_include_directories(fireteam_core PUBLIC include ${enet_SOURCE_DIR}/include)
+target_include_directories(fireteam_core PUBLIC include)
+set_target_properties(fireteam_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(fireteam_core PUBLIC ${enet_SOURCE_DIR}/include)
 target_link_libraries(fireteam_core PUBLIC enet)
+if(WIN32)
+  target_link_libraries(fireteam_core PUBLIC ws2_32 winmm)
+endif()
 
 # --- Smoke-test executable ------------------------------------------------
 # This is a minimal build/dependency check, NOT the game itself. It proves
-# SFML (rendering) and ENet (networking) are fetched, compiled, and linked
+# raylib (rendering) and ENet (networking) are fetched, compiled, and linked
 # correctly on a fresh clone/CI runner. Real game source will replace/extend
 # this as subsystems (engine, rendering, combat, networking) land.
+if(FIRETEAM_BUILD_LEGACY_SMOKE)
 add_executable(fireteam_skirmish src/main.cpp)
 target_include_directories(fireteam_skirmish PRIVATE ${enet_SOURCE_DIR}/include)
-target_link_libraries(fireteam_skirmish PRIVATE fireteam_core sfml-graphics sfml-window sfml-system enet)
+target_link_libraries(fireteam_skirmish PRIVATE fireteam_core raylib enet)
 
 if(WIN32)
-  target_link_libraries(fireteam_core PUBLIC ws2_32 winmm)
+  target_link_libraries(fireteam_skirmish PRIVATE ws2_32 winmm)
 endif()
 
 # Copy shared libraries next to the executable on Windows, where they
@@ -81,22 +93,10 @@ if(WIN32)
     COMMAND_EXPAND_LISTS
   )
 endif()
+endif()
 
-# --- Combat demo (throwaway, not the real game) -----------------------------
-# A small first-person 3D window (SFML + basic OpenGL) for trying out the
-# combat code by hand until the real Player, input and renderer exist.
-# See demo/combat_demo.cpp.
-find_package(OpenGL REQUIRED)
-add_executable(fireteam_combat_demo demo/combat_demo.cpp)
-target_link_libraries(fireteam_combat_demo PRIVATE fireteam_core sfml-graphics sfml-window sfml-system OpenGL::GL)
-
-if(WIN32)
-  add_custom_command(TARGET fireteam_combat_demo POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-      $<TARGET_RUNTIME_DLLS:fireteam_combat_demo>
-      $<TARGET_FILE_DIR:fireteam_combat_demo>
-    COMMAND_EXPAND_LISTS
-  )
+if(FIRETEAM_BUILD_GODOT)
+  add_subdirectory(godot/cpp)
 endif()
 
 enable_testing()

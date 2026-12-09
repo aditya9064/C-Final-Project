@@ -48,6 +48,14 @@ extends Node3D
 # Cover heights were chosen against these: 1.28 m low cover hides a crouching
 # player (eye 0.92) but not a standing one (eye 1.63); 2.10 m tall cover hides a
 # standing player including the top of the head (1.80). Units are metres.
+const LaptopGraphics := preload("res://scripts/laptop_graphics.gd")
+var laptop_height := 600.0
+var laptop_sample_start := 0
+var laptop_frame_times := PackedInt32Array()
+var laptop_last_frame := 0
+var laptop_fast_windows := 0
+var laptop_frame_p95 := 0
+
 const PLAYER_HEIGHT := 1.80
 const STAND_EYE := 1.63
 const CROUCH_HEIGHT := 1.10
@@ -77,12 +85,10 @@ const VERTS := [
 const WALL_H := 4.5      # perimeter wall height (m)
 const WALL_T := 0.45     # perimeter wall thickness (m)
 
-# QA mode (default) builds the standalone showcase: debug flythrough camera,
-# test-human figures, and cover raycast self-tests. A playable scene (game.tscn)
-# sets this false BEFORE add_child so the arena is just geometry + lighting and
-# the local player keeps its own camera.
-@export var qa_mode: bool = true
+@export var show_qa_mannequins := true
 
+var _static_boxes: Array[MeshInstance3D] = []
+var _two_sided := {}
 var _mat := {}            # name -> Material cache
 var _sun: DirectionalLight3D
 var _cam: Camera3D
@@ -101,16 +107,16 @@ func _ready() -> void:
 	_build_canopy_and_portal()
 	_build_spawns()
 	_build_obstacles()
+	_batch_static_boxes()
 	_build_outer_trees()
-	if qa_mode:
+	if show_qa_mannequins:
 		_build_test_humans()
 	_build_lighting()
-	if qa_mode:
-		_setup_camera()
+	_setup_camera()
 	_apply_preset()
 
 func _physics_process(_d: float) -> void:
-	if qa_mode and not _tests_done:
+	if not _tests_done:
 		_tests_done = true
 		_run_cover_tests()
 
@@ -239,6 +245,7 @@ func _box(size: Vector3, pos: Vector3, mat_key: String, yaw := 0.0, collide := t
 	var bm := BoxMesh.new()
 	bm.size = size
 	mi.mesh = bm
+	_static_boxes.append(mi)
 	mi.material_override = _mat.get(mat_key)
 	if collide:
 		var body := StaticBody3D.new()
@@ -257,6 +264,37 @@ func _box(size: Vector3, pos: Vector3, mat_key: String, yaw := 0.0, collide := t
 	p.add_child(mi)
 	return mi
 
+# Submit nearby boxes of the same material together. Only visuals are replaced;
+# movement, shot queries, and the original StaticBody3D shapes keep their layout.
+func _batch_static_boxes() -> void:
+	var groups := {}
+	var to_arena := global_transform.affine_inverse()
+	for box in _static_boxes:
+		var pose := to_arena * box.global_transform
+		var cell := Vector2i(floori(pose.origin.x / 14.0), floori(pose.origin.z / 14.0))
+		var material := box.material_override
+		if not groups.has(material):
+			groups[material] = {}
+		if not groups[material].has(cell):
+			groups[material][cell] = []
+		groups[material][cell].append(pose.scaled_local((box.mesh as BoxMesh).size))
+		box.free()
+	_static_boxes.clear()
+	var unit_box := BoxMesh.new()
+	unit_box.size = Vector3.ONE
+	for material in groups:
+		for transforms: Array in groups[material].values():
+			var batch := MultiMesh.new()
+			batch.transform_format = MultiMesh.TRANSFORM_3D
+			batch.mesh = unit_box
+			batch.instance_count = transforms.size()
+			for i in transforms.size():
+				batch.set_instance_transform(i, transforms[i])
+			var instance := MultiMeshInstance3D.new()
+			instance.multimesh = batch
+			instance.material_override = material
+			add_child(instance)
+
 func _cyl(radius: float, h: float, pos: Vector3, mat_key: String, collide := true, sides := 20, parent: Node = null) -> Node3D:
 	var p: Node = parent if parent else self
 	var mi := MeshInstance3D.new()
@@ -265,6 +303,7 @@ func _cyl(radius: float, h: float, pos: Vector3, mat_key: String, collide := tru
 	cm.bottom_radius = radius
 	cm.height = h
 	cm.radial_segments = sides
+	cm.rings = 0
 	mi.mesh = cm
 	mi.material_override = _mat.get(mat_key)
 	if collide:
@@ -289,6 +328,9 @@ func _sphere(radius: float, pos: Vector3, mat_key: String, squash := 1.0, parent
 	var sm := SphereMesh.new()
 	sm.radius = radius
 	sm.height = radius * 2.0
+	if LaptopGraphics.enabled:
+		sm.radial_segments = 16
+		sm.rings = 8
 	mi.mesh = sm
 	mi.material_override = _mat.get(mat_key)
 	mi.position = pos
@@ -313,8 +355,11 @@ func _flat_poly(pts: Array, mat_key: String, two_sided := true) -> MeshInstance3
 	mi.mesh = st.commit()
 	var m: Material = _mat[mat_key]
 	if two_sided:
-		m = m.duplicate()
-		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		if not _two_sided.has(mat_key):
+			var copy: BaseMaterial3D = m.duplicate()
+			copy.cull_mode = BaseMaterial3D.CULL_DISABLED
+			_two_sided[mat_key] = copy
+		m = _two_sided[mat_key]
 	mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
@@ -330,6 +375,7 @@ func _beam(a: Vector3, b: Vector3, thick: float, mat_key: String) -> MeshInstanc
 	var bx := BoxMesh.new()
 	bx.size = Vector3(thick, thick, a.distance_to(b))
 	mi.mesh = bx
+	_static_boxes.append(mi)
 	mi.material_override = _mat[mat_key]
 	var mid := (a + b) * 0.5
 	add_child(mi)
@@ -1013,6 +1059,7 @@ func _nature(name: String, base: Vector3, yaw: float, scale_or_height: float, ca
 	# Instance a MegaKit GLB keeping its baked (natural) materials. Trees take a
 	# target height in metres; props take a raw scale factor.
 	var inst: Node3D = _load_scene("nature/" + name).instantiate()
+	LaptopGraphics.apply_model(inst, "res://assets/models/nature/" + name + ".gltf")
 	var s := scale_or_height
 	if TREE_NATIVE.has(name):
 		s = scale_or_height / float(TREE_NATIVE[name])
@@ -1190,22 +1237,21 @@ func _build_lighting() -> void:
 # =============================================================================
 # 12. Rendering-quality presets
 # =============================================================================
-# Default ("high"): MSAA 4x, SSAO + SSIL, glow, soft sun shadows to 140 m.
-# `-- --preset performance`: MSAA off, SSAO/SSIL/glow off, hard shadows to 55 m.
-# Measured on an Intel iGPU at 1600x900: high ~37-39 FPS, performance 88-148 FPS
-# (see qa/arena_final_candidate/performance_report.md). Performance is the
-# preset that meets the >= 60 FPS target on integrated graphics.
+# Matches default to performance. Arena inspection keeps the high preset.
 func _apply_preset() -> void:
 	var args := OS.get_cmdline_user_args()
-	var perf := false
+	var perf := not show_qa_mannequins and not ("--view" in args or "--inspect" in args or "--bench" in args)
 	var pi := args.find("--preset")
-	if pi != -1 and pi + 1 < args.size() and args[pi + 1] == "performance":
+	if pi != -1 and pi + 1 < args.size():
+		perf = args[pi + 1] == "performance"
+	if OS.has_feature("web"):
 		perf = true
 	var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
 	if perf:
 		if _sun:
 			_sun.shadow_enabled = true
-			_sun.directional_shadow_max_distance = 55.0
+			_sun.directional_shadow_max_distance = 48.0
+			_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 			_sun.light_angular_distance = 0.0
 		if we and we.environment:
 			var e := we.environment
@@ -1213,10 +1259,65 @@ func _apply_preset() -> void:
 			e.ssao_enabled = false
 			e.glow_enabled = false
 		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+		get_viewport().mesh_lod_threshold = 5.0 if OS.has_feature("web") else 2.5
+		get_viewport().size_changed.connect(_size_game_render)
+		_size_game_render()
+		if OS.has_feature("web") or OS.has_feature("windows"):
+			if _sun:
+				_sun.shadow_enabled = false
 		print("GRAPHICS_PRESET: performance")
 	else:
 		get_viewport().msaa_3d = Viewport.MSAA_4X
 		print("GRAPHICS_PRESET: high")
+
+# Keep the HUD and mouse coordinates at display resolution. Limit the cost of
+# the 3D pass on Retina and other high-density displays, including after resize.
+func _size_game_render() -> void:
+	var viewport := get_viewport()
+	var pixels := Vector2(viewport.size) if viewport is Window else viewport.get_visible_rect().size
+	var target_height := 640.0 if OS.has_feature("web") or OS.has_feature("windows") else 900.0
+	if LaptopGraphics.enabled:
+		target_height = laptop_height
+	viewport.scaling_3d_scale = clampf(target_height / maxf(pixels.y, 1.0), 0.25, 1.0)
+
+# Use wall time because Godot limits delta during a long frame. Hysteresis
+# avoids oscillating between internal resolutions on a borderline device.
+func sample_laptop_frame() -> void:
+	var now := Time.get_ticks_msec()
+	if laptop_last_frame == 0 or now - laptop_last_frame > 1000:
+		laptop_sample_start = now
+		laptop_last_frame = now
+		laptop_fast_windows = 0
+		laptop_frame_times.clear()
+		return
+	laptop_frame_times.append(now - laptop_last_frame)
+	laptop_last_frame = now
+	var elapsed := now - laptop_sample_start
+	if elapsed < 1500:
+		return
+	laptop_frame_times.sort()
+	laptop_frame_p95 = laptop_frame_times[ceili(0.95 * laptop_frame_times.size()) - 1]
+	var mean := float(elapsed) / laptop_frame_times.size()
+	var next := laptop_height
+	# At 40 FPS a frame takes 25 ms. Reduce pixel cost before aiming feels choppy.
+	# Keep the smallest resolution for machines with sustained, much slower frames.
+	if mean >= 22 or (mean >= 19 and laptop_frame_p95 >= 32):
+		var floor_height := 400.0 if mean > 35 else 480.0
+		if laptop_height > floor_height:
+			next = maxf(floor_height, laptop_height - (80 if mean > 35 else 40))
+		laptop_fast_windows = 0
+	elif mean < 17.5 and laptop_frame_p95 <= 20:
+		laptop_fast_windows += 1
+		if laptop_fast_windows >= 4:
+			next = minf(720, laptop_height + 40)
+			laptop_fast_windows = 0
+	else:
+		laptop_fast_windows = 0
+	if next != laptop_height:
+		laptop_height = next
+		_size_game_render()
+	laptop_sample_start = now
+	laptop_frame_times.clear()
 
 # =============================================================================
 # 13. Cameras, screenshot capture and benchmark
@@ -1275,7 +1376,8 @@ func _setup_camera() -> void:
 		RenderingServer.frame_post_draw.connect(_on_post_draw)
 	else:
 		_apply_view("overview")
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		if not OS.has_feature("web"):
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func _apply_view(name: String) -> void:
 	var v: Dictionary = VIEWS.get(name, VIEWS["overview"])

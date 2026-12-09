@@ -1,34 +1,32 @@
-#include "register_types.h"
+#include "fireteam_session.hpp"
+#include "fireteam_team_session.hpp"
 
-#include <gdextension_interface.h>
-#include <godot_cpp/core/defs.hpp>
 #include <godot_cpp/godot.hpp>
 
-#include "game_world_node.h"
-#include "player_body.h"
+namespace {
 
-using namespace godot;
-
-void initialize_fireteam_module(ModuleInitializationLevel p_level) {
-    if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) return;
-    GDREGISTER_CLASS(PlayerBody);
-    GDREGISTER_CLASS(GameWorldNode);
+void initialize(godot::ModuleInitializationLevel level) {
+  if (level == godot::MODULE_INITIALIZATION_LEVEL_SCENE) {
+    GDREGISTER_CLASS(fireteam::FireteamSession);
+    GDREGISTER_CLASS(fireteam::FireteamTeamSession);
+  }
 }
 
-void uninitialize_fireteam_module(ModuleInitializationLevel p_level) {
-    if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) return;
-}
+void uninitialize(godot::ModuleInitializationLevel) {}
+
+}  // namespace
 
 extern "C" {
-// Entry point named in fireteam.gdextension.
 GDExtensionBool GDE_EXPORT fireteam_library_init(
-        GDExtensionInterfaceGetProcAddress p_get_proc_address,
-        GDExtensionClassLibraryPtr p_library,
-        GDExtensionInitialization *r_initialization) {
-    GDExtensionBinding::InitObject init_obj(p_get_proc_address, p_library, r_initialization);
-    init_obj.register_initializer(initialize_fireteam_module);
-    init_obj.register_terminator(uninitialize_fireteam_module);
-    init_obj.set_minimum_library_initialization_level(MODULE_INITIALIZATION_LEVEL_SCENE);
-    return init_obj.init();
+    GDExtensionInterfaceGetProcAddress getProcAddress,
+    GDExtensionClassLibraryPtr library,
+    GDExtensionInitialization* initialization) {
+  godot::GDExtensionBinding::InitObject init(getProcAddress, library,
+                                            initialization);
+  init.register_initializer(initialize);
+  init.register_terminator(uninitialize);
+  init.set_minimum_library_initialization_level(
+      godot::MODULE_INITIALIZATION_LEVEL_SCENE);
+  return init.init();
 }
 }

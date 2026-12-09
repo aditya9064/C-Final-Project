@@ -1,16 +1,25 @@
-; Godot 4.7 project for "Fireteam: Skirmish" — rendering/evaluation starter.
-; Open with Godot 4.7.x (standard build). Mechanics are intended to live in
-; C++ via GDExtension (godot-cpp); this starter uses a small GDScript to
-; procedurally assemble a rough arena so the Forward+ renderer can be evaluated.
+; Godot owns rendering/physics; the C++ GDExtension owns gameplay/networking.
 
 config_version=5
 
 [application]
 
-config/name="Fireteam: Skirmish (Godot starter)"
-run/main_scene="res://scenes/arena.tscn"
+config/name="Fireteam: Skirmish"
+run/main_scene="res://scenes/start.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
+
+[display]
+
+window/size/viewport_width=1152
+window/size/viewport_height=648
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
 
 [rendering]
 
 renderer/rendering_method="forward_plus"
+renderer/rendering_method.windows="gl_compatibility"
+renderer/rendering_method.web="gl_compatibility"
+
+; Skip the second geometry submission on integrated browser GPUs.
+driver/depth_prepass/enable.web=false

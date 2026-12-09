@@ -1,142 +1,115 @@
 #include <doctest/doctest.h>
 
-#include <cmath>
+#include <limits>
+#include <stdexcept>
 
 #include "fireteam/Player.hpp"
 
 using fireteam::Player;
-using fireteam::PlayerSnapshot;
-using fireteam::Team;
-using fireteam::Vector2;
+using fireteam::PlayerInput;
+using fireteam::Vector3;
 
-namespace {
-// Floating-point compare helper (doctest's doctest::Approx with a small eps).
-bool near(float a, float b, float eps = 1e-4f) { return std::fabs(a - b) <= eps; }
-}  // namespace
+TEST_CASE("Player moves in player-relative directions at a frame-independent speed") {
+  Player player{Vector3{}, 100};
 
-TEST_CASE("Player starts alive at full health on its team spawn") {
-  Player p{Team::Teal, Vector2{-18.0f, 0.0f}};
-  CHECK(p.isAlive());
-  CHECK(p.health() == Player::kMaxHealth);
-  CHECK(p.team() == Team::Teal);
-  CHECK(p.position() == Vector2{-18.0f, 0.0f});
-  CHECK(p.ammo() == Player::kMagazineSize);
+  player.applyInput(PlayerInput{.moveZ = 1.0f}, 0.5f);
+  CHECK(player.position() == Vector3{0.0f, 0.0f, -2.5f});
+
+  player.applyInput(PlayerInput{.moveX = 1.0f}, 0.5f);
+  CHECK(player.position() == Vector3{2.5f, 0.0f, -2.5f});
 }
 
-TEST_CASE("Move intent becomes planar velocity at walk/run speed") {
-  Player p{Team::Orange, Vector2{18.0f, 0.0f}};
+TEST_CASE("Player movement follows its yaw and keeps diagonal speed normalized") {
+  Player player{Vector3{}, 100};
 
-  p.setMoveIntent(Vector2{1.0f, 0.0f});
-  p.update(0.1f);
-  CHECK(near(p.velocity().x, Player::kWalkSpeed));
-  CHECK(near(p.velocity().y, 0.0f));
+  player.applyInput(PlayerInput{.moveZ = 1.0f, .yaw = 1.57079632679f},
+                    1.0f);
+  CHECK(player.position().x == doctest::Approx(5.0f));
+  CHECK(player.position().z == doctest::Approx(0.0f));
 
-  p.setRunning(true);
-  p.update(0.1f);
-  CHECK(near(p.velocity().x, Player::kRunSpeed));
+  player.applyInput(
+      PlayerInput{.moveX = 0.70710678f, .moveZ = 0.70710678f}, 1.0f);
+  CHECK(player.position().x == doctest::Approx(8.535534f));
+  CHECK(player.position().z == doctest::Approx(-3.535534f));
 }
 
-TEST_CASE("Diagonal intent is normalized (no faster-on-the-diagonal bug)") {
-  Player p{Team::Teal, Vector2{}};
-  p.setMoveIntent(Vector2{3.0f, 3.0f});  // magnitude 4.24, not 1
-  p.update(0.1f);
-  CHECK(near(p.velocity().length(), Player::kWalkSpeed));
+TEST_CASE("Player updates aim and surfaces a fire request for combat") {
+  Player player{Vector3{}, 100};
+  const PlayerInput input{
+      .yaw = -0.75f,
+      .pitch = 0.25f,
+      .firePressed = true,
+  };
+
+  CHECK(player.applyInput(input, 0.0f));
+  CHECK(player.yaw() == doctest::Approx(-0.75f));
+  CHECK(player.pitch() == doctest::Approx(0.25f));
+  CHECK(player.position() == Vector3{});
+  CHECK_FALSE(player.applyInput(PlayerInput{}, 0.0f));
 }
 
-TEST_CASE("update() integrates position frame-rate independently") {
-  Player p{Team::Teal, Vector2{0.0f, 0.0f}};
-  p.setMoveIntent(Vector2{1.0f, 0.0f});
-  p.update(0.5f);
-  CHECK(near(p.position().x, Player::kWalkSpeed * 0.5f));
+TEST_CASE("Upward collision recovery does not cancel a jump") {
+  Player player{Vector3{}, 100};
+  player.applyVerticalMotion(true, 0.016f);
+  const float firstHeight = player.position().y;
+  player.resolveVerticalMotion(firstHeight, firstHeight + 0.0007f, 0.016f);
+  player.applyVerticalMotion(false, 0.016f);
+  CHECK(player.position().y > firstHeight + 0.08f);
 }
 
-TEST_CASE("No intent means zero velocity, position unchanged") {
-  Player p{Team::Teal, Vector2{5.0f, 5.0f}};
-  p.update(1.0f);
-  CHECK(near(p.velocity().length(), 0.0f));
-  CHECK(p.position() == Vector2{5.0f, 5.0f});
+TEST_CASE("Player rejects invalid movement, aim, speed, and frame time") {
+  CHECK_THROWS_AS(Player(Vector3{}, 100, -1.0f), std::invalid_argument);
+  CHECK_THROWS_AS(
+      Player(Vector3{}, 100, std::numeric_limits<float>::infinity()),
+      std::invalid_argument);
+
+  Player player{Vector3{}, 100};
+  CHECK_THROWS_AS(player.applyInput(PlayerInput{.moveX = 1.0f, .moveZ = 1.0f},
+                                   0.1f),
+                  std::invalid_argument);
+  CHECK_THROWS_AS(
+      player.applyInput(
+          PlayerInput{.yaw = std::numeric_limits<float>::quiet_NaN()}, 0.1f),
+      std::invalid_argument);
+  CHECK_THROWS_AS(player.applyInput(PlayerInput{}, -0.1f),
+                  std::invalid_argument);
+  CHECK_THROWS_AS(
+      player.applyInput(PlayerInput{},
+                        std::numeric_limits<float>::infinity()),
+      std::invalid_argument);
 }
 
-TEST_CASE("Firing consumes ammo and respects the fire rules") {
-  Player p{Team::Orange, Vector2{}};
-  CHECK(p.canFire());
-  CHECK(p.fire());
-  CHECK(p.ammo() == Player::kMagazineSize - 1);
+TEST_CASE("Dead players do not move aim or request fire") {
+  Player player{Vector3{1.0f, 0.0f, 2.0f}, 100};
+  player.applyInput(PlayerInput{.yaw = 0.5f}, 0.0f);
+  player.applyDamage(200);
 
-  // Empty the magazine.
-  while (p.ammo() > 0) CHECK(p.fire());
-  CHECK_FALSE(p.canFire());
-  CHECK_FALSE(p.fire());  // empty: no shot leaves the muzzle
-  CHECK(p.ammo() == 0);
+  CHECK_FALSE(player.applyInput(
+      PlayerInput{.moveX = 1.0f, .yaw = 1.0f, .firePressed = true}, 1.0f));
+  CHECK(player.position() == Vector3{1.0f, 0.0f, 2.0f});
+  CHECK(player.yaw() == doctest::Approx(0.5f));
+  CHECK(player.health() == 0);
 }
 
-TEST_CASE("Reload refills the magazine after kReloadSeconds and blocks firing") {
-  Player p{Team::Teal, Vector2{}};
-  while (p.ammo() > 0) p.fire();
-  p.reload();
-  CHECK(p.isReloading());
-  CHECK_FALSE(p.canFire());  // cannot fire mid-reload
-
-  p.update(Player::kReloadSeconds * 0.5f);
-  CHECK(p.isReloading());
-  CHECK(near(p.reloadProgress(), 0.5f, 0.05f));
-
-  p.update(Player::kReloadSeconds * 0.5f + 0.01f);
-  CHECK_FALSE(p.isReloading());
-  CHECK(p.ammo() == Player::kMagazineSize);
-  CHECK(near(p.reloadProgress(), 1.0f));
+TEST_CASE("Shield absorbs damage before health through an Entity reference") {
+  Player player{Vector3{}, 100};
+  fireteam::Entity& entity = player;
+  entity.applyDamage(40);
+  CHECK(player.shield() == 60);
+  CHECK(player.health() == 100);
+  entity.applyDamage(85);
+  CHECK(player.shield() == 0);
+  CHECK(player.health() == 75);
+  entity.applyDamage(0);
+  CHECK(player.health() == 75);
 }
 
-TEST_CASE("A killed player freezes, runs a respawn countdown, then is ready") {
-  Player p{Team::Orange, Vector2{18.0f, 0.0f}};
-  // Combat only ever calls applyDamage(); Player must detect its own death on
-  // the next update() -- no manual onKilled() call from the combat path.
-  p.applyDamage(Player::kMaxHealth);  // combat lands the killing blow (#8/#9)
-  CHECK_FALSE(p.isAlive());
-  CHECK_FALSE(p.awaitingRespawn());  // not yet -- detected on the next tick
-  p.update(0.016f);
-  CHECK(p.awaitingRespawn());
-  CHECK_FALSE(p.readyToRespawn());
-
-  // Dead players do not move even with intent.
-  p.setMoveIntent(Vector2{1.0f, 0.0f});
-  p.update(0.1f);
-  CHECK(near(p.velocity().length(), 0.0f));
-  CHECK_FALSE(p.canFire());
-
-  p.update(Player::kRespawnSeconds + 0.01f);
-  CHECK_FALSE(p.awaitingRespawn());
-  CHECK(p.readyToRespawn());  // owner now recreates a full-health player
-}
-
-TEST_CASE("Snapshot/applyRemoteState round-trips the proxy state (network seam)") {
-  Player local{Team::Teal, Vector2{-18.0f, 3.0f}};
-  local.setYaw(1.25f);
-  local.fire();  // ammo 30 -> 29
-
-  PlayerSnapshot s = local.snapshot();
-  CHECK(near(s.x, -18.0f));
-  CHECK(near(s.z, 3.0f));
-  CHECK(near(s.yaw, 1.25f));
-  CHECK(s.ammo == Player::kMagazineSize - 1);
-  CHECK(s.team == Team::Teal);
-
-  Player proxy{Team::Orange, Vector2{}};
-  proxy.applyRemoteState(s);
-  CHECK(near(proxy.position().x, -18.0f));
-  CHECK(near(proxy.position().y, 3.0f));
-  CHECK(near(proxy.yaw(), 1.25f));
-  CHECK(proxy.ammo() == Player::kMagazineSize - 1);
-  CHECK(proxy.team() == Team::Teal);
-}
-
-TEST_CASE("update() ignores non-positive and non-finite timesteps") {
-  Player p{Team::Teal, Vector2{2.0f, 0.0f}};
-  p.setMoveIntent(Vector2{1.0f, 0.0f});
-  p.update(0.0f);
-  CHECK(p.position() == Vector2{2.0f, 0.0f});
-  p.update(-1.0f);
-  CHECK(p.position() == Vector2{2.0f, 0.0f});
-  p.update(std::nan(""));
-  CHECK(p.position() == Vector2{2.0f, 0.0f});
+TEST_CASE("Sprint speeds up forward movement and crouch takes precedence") {
+  Player player{Vector3{}, 100};
+  player.applyInput(PlayerInput{.moveZ = 1.0f, .sprint = true}, 1.0f);
+  CHECK(player.position().z == doctest::Approx(-7.25f));
+  player.applyInput(PlayerInput{.moveZ = 1.0f, .crouch = true, .sprint = true}, 1.0f);
+  CHECK(player.position().z == doctest::Approx(-10.25f));
+  player.applyInput(PlayerInput{.moveZ = -1.0f, .sprint = true}, 1.0f);
+  CHECK(player.position().z == doctest::Approx(-5.25f));
 }

@@ -1,40 +1,55 @@
 #include "fireteam/Weapon.hpp"
 
 #include <algorithm>
-
-#include "fireteam/Time.hpp"
+#include <cmath>
+#include <stdexcept>
 
 namespace fireteam {
 
-Weapon::Weapon(int damage, float range, float cooldownSeconds)
-    : damage_(std::max(1, damage)),
-      range_(std::max(0.0f, range)),
-      cooldownSeconds_(std::max(0.0f, cooldownSeconds)) {}
+Weapon::Weapon(int damage, float range, float cooldownSeconds, int magazineSize,
+               float reloadSeconds)
+    : damage_(damage),
+      range_(range),
+      cooldownSeconds_(cooldownSeconds),
+      magazineSize_(magazineSize),
+      reloadSeconds_(reloadSeconds),
+      ammo_(magazineSize) {
+  if (damage <= 0 || !std::isfinite(range) || range <= 0.0f ||
+      !std::isfinite(cooldownSeconds) || cooldownSeconds < 0.0f ||
+      magazineSize <= 0 || !std::isfinite(reloadSeconds) ||
+      reloadSeconds <= 0.0f) {
+    throw std::invalid_argument("Invalid weapon configuration");
+  }
+}
 
-bool Weapon::fire(Vector3 origin, Vector3 aimDirection, Shot& shot) {
-  // Still waiting on the last shot. Return without touching the
-  // cooldown so it doesn't get reset or made longer.
-  if (!canFire()) {
+bool Weapon::fire() {
+  if (ammo_ == 0 || cooldownRemaining_ > 0.0f || reloading()) {
     return false;
   }
+  --ammo_;
+  ++shotsFired_;
+  cooldownRemaining_ = cooldownSeconds_;
+  return true;
+}
 
-  // The shot happens now, so start the cooldown.
-  cooldownLeft_ = cooldownSeconds_;
-
-  // normalized() turns the aim into a unit vector. A (0, 0, 0) aim stays
-  // (0, 0, 0) instead of dividing by zero.
-  shot = makeShot(origin, aimDirection.normalized());
+bool Weapon::reload() {
+  if (ammo_ == magazineSize_ || reloading()) {
+    return false;
+  }
+  reloadRemaining_ = reloadSeconds_;
   return true;
 }
 
 void Weapon::update(float deltaSeconds) {
-  // Throws on negative, NaN, or infinite dt, before the cooldown is
-  // touched, so a bad dt can never get stored in cooldownLeft_.
-  requireValidDt(deltaSeconds);
-
-  cooldownLeft_ = cooldownLeft_ - deltaSeconds;
-  if (cooldownLeft_ < 0.0f) {
-    cooldownLeft_ = 0.0f;
+  if (!std::isfinite(deltaSeconds) || deltaSeconds < 0.0f) {
+    throw std::invalid_argument("Weapon update time must be finite and non-negative");
+  }
+  cooldownRemaining_ = std::max(0.0f, cooldownRemaining_ - deltaSeconds);
+  if (reloading()) {
+    reloadRemaining_ = std::max(0.0f, reloadRemaining_ - deltaSeconds);
+    if (!reloading()) {
+      ammo_ = magazineSize_;
+    }
   }
 }
 

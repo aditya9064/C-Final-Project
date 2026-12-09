@@ -41,21 +41,13 @@ Thumbs.db
 # Logs
 *.log
 
-# Godot editor cache (regenerated on import; never commit). extension_list.cfg,
-# the import cache and shader cache all live here.
 godot/.godot/
-
-# Godot/Blender pipeline: Blender autosave backups and per-machine tool paths
-# (godot/pipeline/setup.ps1 writes config.local.json; config.json is the template)
-*.blend1
+godot/arena_*.png
+godot/bin/
 godot/pipeline/config.local.json
+*.blend1
 
 # Memory/sanitizer diagnostic output (keep the final evidence you choose to
 # commit under docs/evidence/ instead of raw tool dumps)
 *.dSYM/
 build-asan/
-
-# Concept-art references: redistribution rights are not confirmed, so the images
-# stay local. Put your own copies in art/references/ (see its README).
-art/references/*
-!art/references/README.md

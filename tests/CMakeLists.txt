@@ -13,16 +13,17 @@ add_executable(fireteam_tests
   test_networking_example.cpp
   test_vector2.cpp
   test_vector3.cpp
-  test_entity.cpp
+  test_player.cpp
+  test_weapon.cpp
+  test_network_protocol.cpp
   test_network_manager.cpp
+  test_match_session.cpp
+  test_team_lobby.cpp
+  test_team_match.cpp
+  test_team_session.cpp
+  test_entity.cpp
   test_game_world.cpp
   test_game_state.cpp
-  test_player.cpp  # issue #6 (Koushik)
-  test_weapon.cpp
-  test_delta_time.cpp
-  test_combat.cpp
-  test_grenade.cpp
-  test_bot.cpp
 )
 target_include_directories(fireteam_tests PRIVATE
   ${doctest_SOURCE_DIR}

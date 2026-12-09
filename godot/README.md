@@ -6,10 +6,11 @@ concrete and sandbag cover at gameplay-tested heights, props, a wooded exterior,
 materials and HDRI lighting — built to match the team's concept-art references (kept locally — see
 `../art/references/README.md`; the project does not need them to run).
 
-> **Scope.** This is the **environment only**. It is not wired to the C++/SFML program in
-> `../src`, contains no gameplay, networking, weapons or AI, and the mannequins are
-> primitive scale placeholders. How it could become the game's renderer is in
-> [`../docs/rendering-architecture.md`](../docs/rendering-architecture.md).
+> **Scope.** The arena now runs inside the C++ gameplay prototype. Build the
+> extension first using [`cpp/README.md`](cpp/README.md). The default scene
+> supports two-player LAN movement/match state; weapons and AI are not implemented.
+> Mannequins remain scale placeholders. The controls below describe the preserved
+> `--inspect` environment mode, not first-person gameplay.
 
 ## Requirements
 - **Godot 4.7.x** standard build (no C#/.NET needed). The console build (`*_console.exe`)
@@ -20,8 +21,8 @@ materials and HDRI lighting — built to match the team's concept-art references
 ## Run it
 ```bash
 # interactive: open godot/project.godot in the editor and press F5, or from the repo root:
-<godot> --path godot --rendering-driver vulkan --resolution 1600x900
-<godot> --path godot --rendering-driver vulkan --resolution 1600x900 -- --preset performance
+<godot> --path godot --rendering-driver vulkan --resolution 1600x900 -- --inspect
+<godot> --path godot --rendering-driver vulkan --resolution 1600x900 -- --inspect --preset performance
 ```
 First launch imports the assets (~1 minute). Every launch prints the five cover raycast
 results (`COVER_TEST [PASS] ...`) to stdout.
