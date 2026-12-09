@@ -77,7 +77,8 @@ func tick(delta: float) -> void:
 							socket.close(1008, "Invalid input sequence")
 							break
 						member.submitted = int(sequence)
-						session.guest_input(member.id, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9] if v.size() == 10 else false)
+						session.guest_input(member.id, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8],
+							v[9] if v.size() >= 10 else false, v[10] if v.size() >= 11 else false)
 				_:
 					socket.close(1008, "Unknown message")
 					break
@@ -132,7 +133,7 @@ func _frame(state: Dictionary) -> String:
 	for p in state.players:
 		var v: Vector3 = p.position
 		players.append([roundi(v.x*100), roundi(v.y*100), roundi(v.z*100), roundi(p.yaw*1000),
-			roundi(p.pitch*1000), p.health, p.shield, p.ammo, int(p.crouching) + 2*int(p.reloading),
+			roundi(p.pitch*1000), p.health, p.shield, p.ammo, int(p.crouching) + 2*int(p.reloading) + 4*int(p.knife_out),
 			p.shots_fired, p.damage_dealt, ceili(p.respawn_remaining*10), p.last_attacker, roundi(p.vertical_speed*1000), p.grounded])
 	for i in state.grenades.size():
 		var g: Dictionary = state.grenades[i]
@@ -147,7 +148,7 @@ func _frame(state: Dictionary) -> String:
 		"winner":state.winner_id, "players":players, "grenades":grenades})
 
 func _valid_input(input) -> bool:
-	if not input is Array or input.size() not in [9, 10]:
+	if not input is Array or input.size() not in [9, 10, 11]:
 		return false
 	for i in range(4):
 		if not (input[i] is int or input[i] is float) or not is_finite(float(input[i])):

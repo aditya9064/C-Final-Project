@@ -50,6 +50,18 @@ func _run() -> void:
 
 	session.stop_game()
 	session.queue_free()
+
+	# Browser players: the room server must accept the switch as an 11th value,
+	# keep accepting the older 9- and 10-value inputs, and reject anything else.
+	var room = load("res://scripts/web_room.gd").new()
+	var still := [0.0, 0.0, 0.0, 0.0, false, false, false, false, false]
+	_check(room._valid_input(still), "9-value browser input must still work")
+	_check(room._valid_input(still + [false]), "10-value browser input must still work")
+	_check(room._valid_input(still + [false, true]), "Browser input with the switch must be accepted")
+	_check(not room._valid_input(still + [false, true, true]), "12-value browser input must be rejected")
+	_check(not room._valid_input(still + [false, 1]), "The switch value must be true/false")
+	room.free()
+
 	if errors.is_empty():
 		print("FIRETEAM_KNIFE_SMOKE PASS")
 		quit(0)
