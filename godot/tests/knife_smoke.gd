@@ -62,6 +62,12 @@ func _run() -> void:
 	_check(not room._valid_input(still + [false, 1]), "The switch value must be true/false")
 	room.free()
 
+	# The first-person knife model builds from its three parts.
+	var knife = load("res://scripts/knife_viewmodel.gd").new()
+	_check(knife.get_child_count() == 3, "Knife model must have a blade, guard and handle")
+	_check(knife.blade.mesh is BoxMesh, "Knife blade must have a mesh")
+	knife.free()
+
 	if errors.is_empty():
 		print("FIRETEAM_KNIFE_SMOKE PASS")
 		quit(0)

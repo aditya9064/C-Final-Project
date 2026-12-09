@@ -45,6 +45,7 @@ var combat_remaining: Array[float] = []
 var soldier_scales: Array[Vector3] = []
 var visual_scale_targets: Array[Vector3] = []
 var viewmodel: Node3D
+var knife_viewmodel: Node3D
 var animation_player: AnimationPlayer
 var pose_clocks: Array[float] = []
 var near_meshes: Array[Array] = []
@@ -172,6 +173,10 @@ func setup(session: Node3D, camera: Camera3D) -> bool:
 		return false
 	camera.add_child(viewmodel)
 	viewmodel.hide()
+	# The knife lives next to the rifle and stays hidden until K is pressed.
+	knife_viewmodel = preload("res://scripts/knife_viewmodel.gd").new()
+	camera.add_child(knife_viewmodel)
+	knife_viewmodel.hide()
 	return true
 
 
