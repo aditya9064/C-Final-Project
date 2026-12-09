@@ -55,7 +55,8 @@ struct TeamSnapshot {
 
 class NetworkProtocol {
  public:
-  // Version 9 uses little-endian integers and IEEE-754 32-bit floats.
+  // Version 10 uses little-endian integers and IEEE-754 32-bit floats.
+  // (Version 10 added the weapon switch button.)
   static constexpr std::size_t kClientInputPacketSize = 28;
   static constexpr std::size_t kGameSnapshotPacketSize = 172;
   static constexpr std::size_t kJoinPacketSize = 9 + TeamProfile::kTagLength;

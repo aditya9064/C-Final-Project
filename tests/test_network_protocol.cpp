@@ -88,6 +88,7 @@ TEST_CASE("Client input encodes and decodes movement and aim") {
       .crouch = true,
       .jumpPressed = true,
       .sprint = true,
+      .switchPressed = true,
   };
 
   const auto packet = NetworkProtocol::encodeClientInput(input);
@@ -104,6 +105,7 @@ TEST_CASE("Client input encodes and decodes movement and aim") {
   CHECK(decoded.crouch);
   CHECK(decoded.jumpPressed);
   CHECK(decoded.sprint);
+  CHECK(decoded.switchPressed);
 }
 
 TEST_CASE("Client input rejects invalid values on encode and decode") {
@@ -136,7 +138,7 @@ TEST_CASE("Client input rejects invalid values on encode and decode") {
   CHECK_THROWS_AS(NetworkProtocol::decodeClientInput(packet),
                   std::invalid_argument);
   packet = NetworkProtocol::encodeClientInput({});
-  packet[27] = 8;
+  packet[27] = 16;
   CHECK_THROWS_AS(NetworkProtocol::decodeClientInput(packet),
                   std::invalid_argument);
 
@@ -274,4 +276,16 @@ TEST_CASE("Game snapshots reject invalid wire phase, count, and health") {
   packet[68] = 2;
   CHECK_THROWS_AS(NetworkProtocol::decodeGameSnapshot(packet),
                   std::invalid_argument);
+}
+
+TEST_CASE("Client input sends the weapon switch on its own") {
+  ClientInput input;
+  input.switchPressed = true;
+  const auto decoded =
+      NetworkProtocol::decodeClientInput(NetworkProtocol::encodeClientInput(input));
+  CHECK(decoded.switchPressed);
+  CHECK_FALSE(decoded.crouch);
+  CHECK_FALSE(decoded.jumpPressed);
+  CHECK_FALSE(decoded.sprint);
+  CHECK(NetworkProtocol::kClientInputPacketSize == 28);  // size didn't change
 }
