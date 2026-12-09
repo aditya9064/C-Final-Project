@@ -27,6 +27,8 @@ class Player : public Entity {
  public:
   static constexpr float kDefaultMoveSpeed = 5.0f;
   static constexpr float kCrouchSpeedFactor = 0.6f;
+  // Seconds it takes to pull out the other weapon after switching.
+  static constexpr float kSwitchSeconds = 0.35f;
 
   explicit Player(Vector3 position, int maxHealth,
                   float moveSpeed = kDefaultMoveSpeed);
@@ -53,7 +55,10 @@ class Player : public Entity {
   const Weapon& rifle() const { return *weapon_; }
   bool knifeOut() const { return knifeOut_; }
   // Swaps between rifle and knife. Returns true if the weapon changed.
+  // Ignored while the previous switch is still happening.
   bool switchWeapon();
+  // False for a moment right after switching, while the weapon comes out.
+  bool readyToAttack() const { return switchRemaining_ <= 0.0f; }
 
   void update(float deltaSeconds) override;
 
@@ -68,6 +73,7 @@ class Player : public Entity {
   std::unique_ptr<Weapon> weapon_;  // the rifle
   std::unique_ptr<Weapon> knife_;
   bool knifeOut_ = false;
+  float switchRemaining_ = 0.0f;
 };
 
 }  // namespace fireteam

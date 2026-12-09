@@ -124,6 +124,7 @@ TEST_CASE("Player starts with the rifle and can switch to the knife and back") {
   CHECK_FALSE(player.weapon().usesAmmo());
   CHECK(player.weapon().range() < player.rifle().range());
 
+  player.update(fireteam::Player::kSwitchSeconds);
   REQUIRE(player.switchWeapon());
   CHECK_FALSE(player.knifeOut());
   CHECK(player.weapon().usesAmmo());
@@ -135,6 +136,7 @@ TEST_CASE("Switching to the knife keeps the rifle's ammo") {
   CHECK(player.rifle().ammo() == 29);
   player.switchWeapon();
   CHECK(player.rifle().ammo() == 29);
+  player.update(fireteam::Player::kSwitchSeconds);
   player.switchWeapon();
   CHECK(player.weapon().ammo() == 29);
 }
@@ -145,4 +147,18 @@ TEST_CASE("A dead player can't switch weapons") {
   REQUIRE_FALSE(player.isAlive());
   CHECK_FALSE(player.switchWeapon());
   CHECK_FALSE(player.knifeOut());
+}
+
+TEST_CASE("Switching takes a moment before you can attack or switch again") {
+  fireteam::Player player({0.0f, 0.0f, 0.0f}, 100);
+  CHECK(player.readyToAttack());
+  REQUIRE(player.switchWeapon());
+  CHECK_FALSE(player.readyToAttack());
+  CHECK_FALSE(player.switchWeapon());  // still pulling the knife out
+  CHECK(player.knifeOut());
+  player.update(0.2f);
+  CHECK_FALSE(player.readyToAttack());
+  player.update(0.2f);
+  CHECK(player.readyToAttack());
+  CHECK(player.switchWeapon());
 }

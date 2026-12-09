@@ -103,13 +103,15 @@ void Player::update(float deltaSeconds) {
   // still finishes while the other weapon is out.
   weapon_->update(deltaSeconds);
   knife_->update(deltaSeconds);
+  switchRemaining_ = std::max(0.0f, switchRemaining_ - deltaSeconds);
 }
 
 bool Player::switchWeapon() {
-  if (!isAlive()) {
+  if (!isAlive() || !readyToAttack()) {
     return false;
   }
   knifeOut_ = !knifeOut_;
+  switchRemaining_ = kSwitchSeconds;
   return true;
 }
 
