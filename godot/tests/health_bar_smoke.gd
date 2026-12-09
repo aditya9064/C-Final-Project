@@ -46,6 +46,25 @@ func _run() -> void:
 	hud.update_state(state, true)
 	hud._update_trail(0.0)
 	_check(hud.health_trail.value == 100, "Trail must follow healing straight up")
+
+	# Low health pulse: only below 30%, and it stops once healed.
+	hud._update_pulse(0.1)
+	_check(hud.health_bar.modulate == Color.WHITE, "Healthy players must not see a pulse")
+	var low_state: Dictionary = state.duplicate(true)
+	low_state.players[0].health = 20
+	hud.update_state(low_state, true)
+	hud._update_pulse(0.1)
+	var first: Color = hud.health_bar.modulate
+	hud._update_pulse(0.25)
+	_check(first != Color.WHITE and hud.health_bar.modulate != first, "Low health must pulse")
+	var dead_state: Dictionary = state.duplicate(true)
+	dead_state.players[0].health = 0
+	hud.update_state(dead_state, true)
+	hud._update_pulse(0.1)
+	_check(hud.health_bar.modulate == Color.WHITE, "Dead players must not see a pulse")
+	hud.update_state(state, true)
+	hud._update_pulse(0.1)
+	_check(hud.health_bar.modulate == Color.WHITE, "The pulse must stop after healing")
 	session.stop_game()
 	session.queue_free()
 	hud.queue_free()

@@ -15,6 +15,9 @@ const HEALTH_DANGER := Color("#ff4b3e")
 const TRAIL_COLOR := Color(1.0, 0.86, 0.78, 0.9)
 const TRAIL_HOLD_SECONDS := 0.4
 const TRAIL_DRAIN_PER_SECOND := 0.6
+# Below this much health the bar pulses to warn the player.
+const LOW_HEALTH := 0.3
+const PULSE_SPEED := 6.0
 const PHASE_NAMES := ["LOBBY / WAITING", "IN GAME", "MATCH OVER"]
 
 var health_bar: ProgressBar
@@ -24,6 +27,8 @@ var team_accent := TEAL
 var health_trail: ProgressBar
 var trail_hold := 0.0
 var trail_player_id := 0
+var low_health := false
+var pulse_clock := 0.0
 var shield_bar: ProgressBar
 var shield_label: Label
 var team_label: Label
@@ -134,6 +139,7 @@ func _process(delta: float) -> void:
 	hit_indicator.visible = hit_time > 0.0
 	hit_cross.visible = hit_time > 0.70 and crosshair.visible
 	_update_trail(delta)
+	_update_pulse(delta)
 	health_tint.modulate.a = minf(0.60, damage_time)
 	feed_time = maxf(0.0,feed_time-delta)
 	feed.visible = feed_time > 0.0
@@ -321,6 +327,20 @@ func _make_trail(bar: ProgressBar) -> ProgressBar:
 	return trail
 
 
+func _update_pulse(delta: float) -> void:
+	if not low_health:
+		pulse_clock = 0.0
+		health_bar.modulate = Color.WHITE
+		health_label.modulate = Color.WHITE
+		return
+	pulse_clock += delta
+	# Goes smoothly between 0 and 1 a few times a second.
+	var beat := 0.5 + 0.5 * sin(pulse_clock * PULSE_SPEED)
+	var glow := Color(1.0 + 0.6 * beat, 1.0, 1.0, 0.65 + 0.35 * beat)
+	health_bar.modulate = glow
+	health_label.modulate = glow
+
+
 func _update_trail(delta: float) -> void:
 	if health_trail.value <= health_bar.value:
 		# Healing or respawning: the trail just follows the bar up.
@@ -441,6 +461,8 @@ func update_state(state: Dictionary, controls_active: bool) -> void:
 		health_trail.value = player.health
 	trail_player_id = player_id
 	health_bar.value = player.health
+	var health_fraction := float(player.health) / maxf(float(player.max_health), 1.0)
+	low_health = player.health > 0 and health_fraction < LOW_HEALTH
 	health_label.text = str(player.health)
 	shield_bar.max_value = player.max_shield
 	shield_bar.value = player.shield
