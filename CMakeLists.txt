@@ -54,6 +54,7 @@ add_library(fireteam_core STATIC
   src/TeamSession.cpp
   src/Weapon.cpp
   src/Rifle.cpp
+  src/Knife.cpp
   src/NetworkProtocol.cpp
   src/NetworkManager.cpp
   src/MatchSession.cpp

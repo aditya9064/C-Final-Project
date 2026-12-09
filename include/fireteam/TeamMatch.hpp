@@ -65,6 +65,7 @@ class TeamMatch {
     bool reload = false;
     bool grenade = false;
     bool jump = false;
+    bool switchWeapon = false;
     float fireYaw = 0.0f;
     float firePitch = 0.0f;
     float grenadeYaw = 0.0f;

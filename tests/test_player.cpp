@@ -113,3 +113,52 @@ TEST_CASE("Sprint speeds up forward movement and crouch takes precedence") {
   player.applyInput(PlayerInput{.moveZ = -1.0f, .sprint = true}, 1.0f);
   CHECK(player.position().z == doctest::Approx(-5.25f));
 }
+
+TEST_CASE("Player starts with the rifle and can switch to the knife and back") {
+  fireteam::Player player({0.0f, 0.0f, 0.0f}, 100);
+  CHECK_FALSE(player.knifeOut());
+  CHECK(player.weapon().usesAmmo());
+
+  REQUIRE(player.switchWeapon());
+  CHECK(player.knifeOut());
+  CHECK_FALSE(player.weapon().usesAmmo());
+  CHECK(player.weapon().range() < player.rifle().range());
+
+  player.update(fireteam::Player::kSwitchSeconds);
+  REQUIRE(player.switchWeapon());
+  CHECK_FALSE(player.knifeOut());
+  CHECK(player.weapon().usesAmmo());
+}
+
+TEST_CASE("Switching to the knife keeps the rifle's ammo") {
+  fireteam::Player player({0.0f, 0.0f, 0.0f}, 100);
+  REQUIRE(player.weapon().fire());
+  CHECK(player.rifle().ammo() == 29);
+  player.switchWeapon();
+  CHECK(player.rifle().ammo() == 29);
+  player.update(fireteam::Player::kSwitchSeconds);
+  player.switchWeapon();
+  CHECK(player.weapon().ammo() == 29);
+}
+
+TEST_CASE("A dead player can't switch weapons") {
+  fireteam::Player player({0.0f, 0.0f, 0.0f}, 100);
+  player.applyDamage(1000);
+  REQUIRE_FALSE(player.isAlive());
+  CHECK_FALSE(player.switchWeapon());
+  CHECK_FALSE(player.knifeOut());
+}
+
+TEST_CASE("Switching takes a moment before you can attack or switch again") {
+  fireteam::Player player({0.0f, 0.0f, 0.0f}, 100);
+  CHECK(player.readyToAttack());
+  REQUIRE(player.switchWeapon());
+  CHECK_FALSE(player.readyToAttack());
+  CHECK_FALSE(player.switchWeapon());  // still pulling the knife out
+  CHECK(player.knifeOut());
+  player.update(0.2f);
+  CHECK_FALSE(player.readyToAttack());
+  player.update(0.2f);
+  CHECK(player.readyToAttack());
+  CHECK(player.switchWeapon());
+}

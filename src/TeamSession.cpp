@@ -202,12 +202,14 @@ TeamSnapshot TeamSession::hostSnapshot(std::size_t localSlot) const {
     result.controllers[i] = match_->lobby().slots()[i].controller;
     result.respawnRemaining[i] = match_->respawnRemaining(i);
     if (const auto* player = match_->player(i)) {
-      const auto& weapon = player->weapon();
+      // Always report the rifle's ammo and shots, even with the knife out,
+      // so clients don't play gunshot effects when a player switches.
+      const auto& weapon = player->rifle();
       result.players[i] = {static_cast<std::uint32_t>(i + 1), player->position(),
           player->yaw(), player->pitch(), player->health(), player->maxHealth(),
           weapon.ammo(), weapon.magazineSize(), weapon.reloading(),
           weapon.shotsFired(), player->shield(), player->maxShield(),
-          player->crouching(), match_->damageDealt(i)};
+          player->crouching(), match_->damageDealt(i), player->knifeOut()};
     }
   }
   return result;

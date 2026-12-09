@@ -41,12 +41,12 @@ void FireteamTeamSession::_bind_methods() {
   ClassDB::bind_method(D_METHOD("admit_guest", "peer", "team", "tag", "loading"), &FireteamTeamSession::admit_guest, DEFVAL(false));
   ClassDB::bind_method(D_METHOD("finish_guest_loading", "seat"), &FireteamTeamSession::finish_guest_loading);
   ClassDB::bind_method(D_METHOD("leave_guest", "peer"), &FireteamTeamSession::leave_guest);
-  ClassDB::bind_method(D_METHOD("guest_input", "peer", "x", "z", "yaw", "pitch", "fire", "reload", "grenade", "crouch", "jump", "sprint"), &FireteamTeamSession::guest_input);
+  ClassDB::bind_method(D_METHOD("guest_input", "peer", "x", "z", "yaw", "pitch", "fire", "reload", "grenade", "crouch", "jump", "sprint", "switch_weapon"), &FireteamTeamSession::guest_input, DEFVAL(false));
   ClassDB::bind_method(D_METHOD("start_match"), &FireteamTeamSession::start_match);
   ClassDB::bind_method(D_METHOD("restart_match"), &FireteamTeamSession::restart_match);
   ClassDB::bind_method(D_METHOD("stop_game"), &FireteamTeamSession::stop_game);
-  ClassDB::bind_method(D_METHOD("set_input", "move_x", "move_z", "yaw", "pitch", "fire", "reload", "grenade", "crouch", "jump", "sprint"),
-                       &FireteamTeamSession::set_input, DEFVAL(false), DEFVAL(false), DEFVAL(false));
+  ClassDB::bind_method(D_METHOD("set_input", "move_x", "move_z", "yaw", "pitch", "fire", "reload", "grenade", "crouch", "jump", "sprint", "switch_weapon"),
+                       &FireteamTeamSession::set_input, DEFVAL(false), DEFVAL(false), DEFVAL(false), DEFVAL(false));
   ClassDB::bind_method(D_METHOD("damage_player", "attacker", "target", "damage"),
                        &FireteamTeamSession::damage_player);
   ClassDB::bind_method(D_METHOD("damage_blast", "attacker", "damage"),
@@ -139,11 +139,11 @@ void FireteamTeamSession::finish_guest_loading(int seat) {
 }
 void FireteamTeamSession::leave_guest(int id) { session_.leaveGuest(id); }
 bool FireteamTeamSession::guest_input(int id, double x, double z, double yaw, double pitch,
-    bool fire, bool reload, bool grenade, bool crouch, bool jump, bool sprint) {
+    bool fire, bool reload, bool grenade, bool crouch, bool jump, bool sprint, bool switch_weapon) {
   try {
     session_.guestInput(id, PlayerInput{.moveX = float(x), .moveZ = float(z), .yaw = float(yaw),
         .pitch = float(pitch), .firePressed = fire, .reloadPressed = reload, .grenadePressed = grenade,
-        .crouch = crouch, .jumpPressed = jump, .sprint = sprint});
+        .crouch = crouch, .jumpPressed = jump, .sprint = sprint, .switchPressed = switch_weapon});
     return true;
   } catch (const std::exception&) { return false; }
 }
@@ -182,11 +182,12 @@ void FireteamTeamSession::stop_game() {
   synchronize_bodies();
 }
 bool FireteamTeamSession::set_input(double x, double z, double yaw, double pitch,
-                                    bool fire, bool reload, bool grenade, bool crouch, bool jump, bool sprint) {
+                                    bool fire, bool reload, bool grenade, bool crouch, bool jump, bool sprint,
+                                    bool switch_weapon) {
   try {
     session_.submitInput({static_cast<float>(x), static_cast<float>(z),
                           static_cast<float>(yaw), static_cast<float>(pitch),
-                          fire, reload, grenade, crouch, jump, sprint});
+                          fire, reload, grenade, crouch, jump, sprint, switch_weapon});
     return true;
   } catch (const std::exception& error) { report_error(error); return false; }
 }
@@ -269,6 +270,7 @@ godot::Dictionary FireteamTeamSession::get_state() const {
     entry["shield"] = player.shield;
     entry["max_shield"] = player.maxShield;
     entry["crouching"] = player.crouching;
+    entry["knife_out"] = player.knifeOut;
     entry["damage_dealt"] = static_cast<std::int64_t>(player.damageDealt);
     entry["last_attacker"] = int(snapshot.lastAttacker[i]);
     const auto* actor = session_.hostPlayer(i);

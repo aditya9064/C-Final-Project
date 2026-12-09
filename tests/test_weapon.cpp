@@ -30,3 +30,10 @@ TEST_CASE("Rifle enforces shot cooldown, magazine and timed reload") {
   CHECK_THROWS_AS(rifle.update(std::numeric_limits<float>::quiet_NaN()),
                   std::invalid_argument);
 }
+
+TEST_CASE("Weapons use ammo unless they say otherwise") {
+  fireteam::Rifle rifle;
+  CHECK(rifle.usesAmmo());
+  REQUIRE(rifle.fire());
+  CHECK(rifle.ammo() == 29);
+}

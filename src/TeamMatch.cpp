@@ -137,10 +137,12 @@ void TeamMatch::rememberInput(std::size_t slot, const PlayerInput& input) {
   pending.input.reloadPressed = false;
   pending.input.grenadePressed = false;
   pending.input.jumpPressed = false;
+  pending.input.switchPressed = false;
   pending.fire |= input.firePressed;
   pending.reload |= input.reloadPressed;
   pending.grenade |= input.grenadePressed;
   pending.jump |= input.jumpPressed;
+  pending.switchWeapon |= input.switchPressed;
   if (input.firePressed) {
     pending.fireYaw = input.yaw;
     pending.firePitch = input.pitch;
@@ -360,14 +362,17 @@ void TeamMatch::step(float deltaSeconds) {
       }
       player.setPosition(resolved);
       player.resolveVerticalMotion(desired.y, resolved.y, deltaSeconds);
+      if (std::exchange(pending.switchWeapon, false)) {
+        player.switchWeapon();
+      }
       if (std::exchange(pending.reload, false)) {
         player.weapon().reload();
       }
       if (std::exchange(pending.grenade, false) && grenadeHandler_) {
         grenadeHandler_(i, pending.grenadeYaw, pending.grenadePitch);
       }
-      if (std::exchange(pending.fire, false) && player.weapon().fire() &&
-          fireHandler_) {
+      if (std::exchange(pending.fire, false) && player.readyToAttack() &&
+          player.weapon().fire() && fireHandler_) {
         fireHandler_(i, pending.fireYaw, pending.firePitch,
                      player.weapon().damage(), player.weapon().range());
       }

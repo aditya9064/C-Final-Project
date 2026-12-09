@@ -11,7 +11,7 @@ namespace fireteam {
 namespace {
 
 constexpr std::array<std::uint8_t, 4> kMagic{'F', 'T', 'S', 'K'};
-constexpr std::uint8_t kVersion = 9;
+constexpr std::uint8_t kVersion = 10;
 constexpr std::uint8_t kClientInputType = 1;
 constexpr std::uint8_t kGameSnapshotType = 2;
 constexpr std::uint8_t kTeamSnapshotType = 3;
@@ -101,7 +101,7 @@ void validatePlayer(const PlayerSnapshot& player) {
         player.pitch != 0.0f || player.health != 0 || player.maxHealth != 0 ||
         player.ammo != 0 || player.maxAmmo != 0 || player.reloading ||
         player.shotsFired != 0 || player.shield != 0 || player.maxShield != 0 ||
-        player.crouching || player.damageDealt != 0) {
+        player.crouching || player.damageDealt != 0 || player.knifeOut) {
       throw std::invalid_argument("Empty player slot must have zero state");
     }
     return;
@@ -205,7 +205,9 @@ NetworkProtocol::encodeClientInput(const ClientInput& input) {
   packet[24] = input.firePressed ? 1 : 0;
   packet[25] = input.reloadPressed ? 1 : 0;
   packet[26] = input.grenadePressed ? 1 : 0;
-  packet[27] = (input.crouch ? 1 : 0) | (input.jumpPressed ? 2 : 0) | (input.sprint ? 4 : 0);
+  // Byte 27 packs the held/one-shot buttons into bits.
+  packet[27] = (input.crouch ? 1 : 0) | (input.jumpPressed ? 2 : 0) |
+               (input.sprint ? 4 : 0) | (input.switchPressed ? 8 : 0);
   return packet;
 }
 
@@ -213,7 +215,7 @@ ClientInput NetworkProtocol::decodeClientInput(
     std::span<const std::uint8_t> packet) {
   validateHeader(packet, kClientInputPacketSize, kClientInputType);
   if (packet[24] > 1 || packet[25] > 1 || packet[26] > 1 ||
-      packet[27] > 7) {
+      packet[27] > 15) {
     throw std::invalid_argument("Client input has invalid button data");
   }
 
@@ -228,6 +230,7 @@ ClientInput NetworkProtocol::decodeClientInput(
       .crouch = (packet[27] & 1) != 0,
       .jumpPressed = (packet[27] & 2) != 0,
       .sprint = (packet[27] & 4) != 0,
+      .switchPressed = (packet[27] & 8) != 0,
   };
   validateInput(input);
   return input;
@@ -258,7 +261,8 @@ NetworkProtocol::encodeGameSnapshot(const GameSnapshot& snapshot) {
     writeU32(packet, offset + 44, player.shotsFired);
     writeI32(packet, offset + 48, player.shield);
     writeI32(packet, offset + 52, player.maxShield);
-    writeU32(packet, offset + 56, player.crouching ? 1 : 0);
+    // Bit 1 = crouching, bit 2 = knife out (shares the crouch slot).
+    writeU32(packet, offset + 56, (player.crouching ? 1 : 0) | (player.knifeOut ? 2 : 0));
     writeU32(packet, offset + 60, player.damageDealt);
     offset += 64;
   }
@@ -316,11 +320,12 @@ GameSnapshot NetworkProtocol::decodeGameSnapshot(
     player.shotsFired = readU32(packet, offset + 44);
     player.shield = readI32(packet, offset + 48);
     player.maxShield = readI32(packet, offset + 52);
-    const auto crouching = readU32(packet, offset + 56);
-    if (crouching > 1) {
+    const auto stance = readU32(packet, offset + 56);
+    if (stance > 3) {
       throw std::invalid_argument("Player snapshot has invalid crouch state");
     }
-    player.crouching = crouching != 0;
+    player.crouching = (stance & 1) != 0;
+    player.knifeOut = (stance & 2) != 0;
     player.damageDealt = readU32(packet, offset + 60);
     offset += 64;
   }
