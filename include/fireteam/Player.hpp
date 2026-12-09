@@ -19,6 +19,7 @@ struct PlayerInput {
   bool crouch = false;
   bool jumpPressed = false;
   bool sprint = false;
+  bool switchPressed = false;  // swap between rifle and knife
 };
 
 bool isValidPlayerInput(const PlayerInput& input) noexcept;

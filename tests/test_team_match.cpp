@@ -367,3 +367,39 @@ TEST_CASE("Team blast affects opponents even if its thrower has died") {
   CHECK(match.player(11)->health() == 100);
   CHECK_THROWS_AS(match.applyBlast(0, {0, 0, 0, -1, 0, 0}), std::invalid_argument);
 }
+
+TEST_CASE("A player can switch to the knife and attack with knife damage and reach") {
+  TeamMatch match{10};
+  match.start(10);
+  const auto spot = match.player(0)->position();
+  match.setCollisionResolver([&](std::size_t, Vector3) { return spot; });
+  int lastDamage = 0;
+  float lastRange = 0.0f;
+  int attacks = 0;
+  match.setFireHandler([&](std::size_t slot, float, float, int damage, float range) {
+    CHECK(slot == 0);
+    lastDamage = damage;
+    lastRange = range;
+    ++attacks;
+  });
+
+  PlayerInput input;
+  input.switchPressed = true;
+  match.submitHumanInput(10, input);
+  match.step(0.1f);
+  CHECK(match.player(0)->knifeOut());
+
+  // Still pulling the knife out: the attack is ignored.
+  input = {};
+  input.firePressed = true;
+  match.submitHumanInput(10, input);
+  match.step(0.1f);
+  CHECK(attacks == 0);
+
+  match.step(0.3f);
+  match.submitHumanInput(10, input);
+  match.step(0.1f);
+  CHECK(attacks == 1);
+  CHECK(lastDamage == 55);
+  CHECK(lastRange == doctest::Approx(2.5f));
+}
