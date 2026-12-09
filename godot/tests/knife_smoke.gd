@@ -113,6 +113,19 @@ func _run() -> void:
 	_check(whoosh != null and whoosh.get_length() > 0.1, "Knife must have a swing sound")
 	blade_hand.free()
 
+	# The controls list mentions the knife in team matches only.
+	var MatchMenu = load("res://scripts/match_menu.gd")
+	var team_menu = MatchMenu.new()
+	root.add_child(team_menu)
+	team_menu.setup(true, false)
+	_check(team_menu.help.text.contains("K  Knife"), "Team controls must list the knife")
+	var duel_menu = MatchMenu.new()
+	root.add_child(duel_menu)
+	duel_menu.setup(false, false)
+	_check(not duel_menu.help.text.contains("K  Knife"), "Duel controls must not list the knife")
+	team_menu.queue_free()
+	duel_menu.queue_free()
+
 	if errors.is_empty():
 		print("FIRETEAM_KNIFE_SMOKE PASS")
 		quit(0)

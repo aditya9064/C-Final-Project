@@ -130,6 +130,9 @@ func setup(team_mode: bool, web_mode: bool) -> void:
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(status)
 	help.text = "WASD  Move     Shift  Sprint     Space  Jump\nLMB / F  Fire     Arrows  Look     RMB  Aim     R  Reload\nC / Ctrl  Crouch     G  Grenade     Esc  Menu\nTab  Team roster"
+	if teams:
+		# Only team matches have the knife.
+		help.text += "     K  Knife"
 	column.add_child(help)
 	var credits := LinkButton.new()
 	credits.text = "Asset credits"
