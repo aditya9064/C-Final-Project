@@ -22,6 +22,34 @@ func _run() -> void:
 	var hurt := Hud.health_color(0.45, Hud.TEAL)
 	_check(hurt != Hud.TEAL and hurt != Hud.HEALTH_WARNING, "Health between 30% and 60% must blend")
 
+	# Damage trail: the real bar drops at once, the trail waits and then drains.
+	var hud: CanvasLayer = Hud.new()
+	root.add_child(hud)
+	var session := FireteamTeamSession.new()
+	root.add_child(session)
+	_check(session.host_game(0) and session.start_match(), "Could not start a match")
+	await physics_frame
+	var state: Dictionary = session.get_state()
+	hud.update_state(state, true)
+	_check(hud.health_trail.value == 100, "Trail must start at full health")
+	var hurt_state: Dictionary = state.duplicate(true)
+	hurt_state.players[0].health = 40
+	hud.update_state(hurt_state, true)
+	_check(hud.health_bar.value == 40, "Health bar must drop straight away")
+	hud._update_trail(0.2)
+	_check(hud.health_trail.value == 100, "Trail must hold the old health for a moment")
+	hud._update_trail(0.3)
+	hud._update_trail(0.5)
+	_check(hud.health_trail.value < 100 and hud.health_trail.value >= 40, "Trail must drain toward the health")
+	hud._update_trail(2.0)
+	_check(hud.health_trail.value == 40, "Trail must end at the real health")
+	hud.update_state(state, true)
+	hud._update_trail(0.0)
+	_check(hud.health_trail.value == 100, "Trail must follow healing straight up")
+	session.stop_game()
+	session.queue_free()
+	hud.queue_free()
+
 	if errors.is_empty():
 		print("FIRETEAM_HEALTH_BAR_SMOKE PASS")
 		quit(0)

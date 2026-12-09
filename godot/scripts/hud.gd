@@ -11,12 +11,19 @@ const PANEL_BG := Color(0.07, 0.08, 0.09, 0.72)
 # The health bar fades from the team colour to amber and then red as health drops.
 const HEALTH_WARNING := Color("#ffc23d")
 const HEALTH_DANGER := Color("#ff4b3e")
+# The pale "damage taken" trail waits a moment, then slides down to the real health.
+const TRAIL_COLOR := Color(1.0, 0.86, 0.78, 0.9)
+const TRAIL_HOLD_SECONDS := 0.4
+const TRAIL_DRAIN_PER_SECOND := 0.6
 const PHASE_NAMES := ["LOBBY / WAITING", "IN GAME", "MATCH OVER"]
 
 var health_bar: ProgressBar
 var health_label: Label
 var health_fill: StyleBoxFlat
 var team_accent := TEAL
+var health_trail: ProgressBar
+var trail_hold := 0.0
+var trail_player_id := 0
 var shield_bar: ProgressBar
 var shield_label: Label
 var team_label: Label
@@ -126,6 +133,7 @@ func _process(delta: float) -> void:
 	hit_time = maxf(0.0, hit_time - delta)
 	hit_indicator.visible = hit_time > 0.0
 	hit_cross.visible = hit_time > 0.70 and crosshair.visible
+	_update_trail(delta)
 	health_tint.modulate.a = minf(0.60, damage_time)
 	feed_time = maxf(0.0,feed_time-delta)
 	feed.visible = feed_time > 0.0
@@ -295,6 +303,34 @@ func _build_health(root: Control) -> void:
 		else:
 			shield_bar=bar
 			shield_label=value
+	health_trail = _make_trail(health_bar)
+
+
+# A second bar drawn behind the real one. It takes over the background, so
+# the space between the real health and the trail shows the trail colour.
+func _make_trail(bar: ProgressBar) -> ProgressBar:
+	var trail := ProgressBar.new()
+	trail.show_percentage = false
+	trail.show_behind_parent = true
+	trail.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	trail.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	trail.add_theme_stylebox_override("background", bar.get_theme_stylebox("background"))
+	trail.add_theme_stylebox_override("fill", MatchStyle.panel(TRAIL_COLOR, Color.TRANSPARENT, 0))
+	bar.add_theme_stylebox_override("background", StyleBoxEmpty.new())
+	bar.add_child(trail)
+	return trail
+
+
+func _update_trail(delta: float) -> void:
+	if health_trail.value <= health_bar.value:
+		# Healing or respawning: the trail just follows the bar up.
+		health_trail.value = health_bar.value
+		return
+	if trail_hold > 0.0:
+		trail_hold -= delta
+		return
+	var step := health_trail.max_value * TRAIL_DRAIN_PER_SECOND * delta
+	health_trail.value = maxf(health_trail.value - step, health_bar.value)
 
 func _build_ammo(root: Control) -> void:
 	var panel := PanelContainer.new()
@@ -397,6 +433,13 @@ func update_state(state: Dictionary, controls_active: bool) -> void:
 		team_accent = accent
 	health_fill.bg_color = health_color(float(player.health) / maxf(float(player.max_health), 1.0), team_accent)
 	health_bar.max_value = player.max_health
+	health_trail.max_value = player.max_health
+	if player.health < health_bar.value and trail_player_id == player_id:
+		# Just took damage: keep the old health showing for a moment.
+		trail_hold = TRAIL_HOLD_SECONDS
+	elif trail_player_id != player_id:
+		health_trail.value = player.health
+	trail_player_id = player_id
 	health_bar.value = player.health
 	health_label.text = str(player.health)
 	shield_bar.max_value = player.max_shield
