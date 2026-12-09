@@ -8,10 +8,15 @@ const SquadMap := preload("res://scripts/squad_map.gd")
 const TEAL := Color("#64d6d0")
 const ORANGE := Color("ff8b29")
 const PANEL_BG := Color(0.07, 0.08, 0.09, 0.72)
+# The health bar fades from the team colour to amber and then red as health drops.
+const HEALTH_WARNING := Color("#ffc23d")
+const HEALTH_DANGER := Color("#ff4b3e")
 const PHASE_NAMES := ["LOBBY / WAITING", "IN GAME", "MATCH OVER"]
 
 var health_bar: ProgressBar
 var health_label: Label
+var health_fill: StyleBoxFlat
+var team_accent := TEAL
 var shield_bar: ProgressBar
 var shield_label: Label
 var team_label: Label
@@ -309,6 +314,17 @@ func _build_ammo(root: Control) -> void:
 	col.add_child(ammo_label)
 
 
+# Colour for the health bar. fraction is health / max health (0 to 1).
+# Above 60% it stays the team colour, down to 30% it turns amber,
+# and below that it turns red.
+static func health_color(fraction: float, accent: Color) -> Color:
+	if fraction >= 0.6:
+		return accent
+	if fraction >= 0.3:
+		return accent.lerp(HEALTH_WARNING, (0.6 - fraction) / 0.3)
+	return HEALTH_WARNING.lerp(HEALTH_DANGER, (0.3 - maxf(fraction, 0.0)) / 0.3)
+
+
 func update_state(state: Dictionary, controls_active: bool) -> void:
 	var player_id: int = state.local_player_id
 	visible = state.active and (controls_active or (state.get("team_mode", false) and state.phase == 2)) and player_id >= 1 and player_id <= state.players.size()
@@ -377,6 +393,9 @@ func update_state(state: Dictionary, controls_active: bool) -> void:
 		fill.bg_color = accent
 		fill.set_corner_radius_all(3)
 		health_bar.add_theme_stylebox_override("fill", fill)
+		health_fill = fill
+		team_accent = accent
+	health_fill.bg_color = health_color(float(player.health) / maxf(float(player.max_health), 1.0), team_accent)
 	health_bar.max_value = player.max_health
 	health_bar.value = player.health
 	health_label.text = str(player.health)
