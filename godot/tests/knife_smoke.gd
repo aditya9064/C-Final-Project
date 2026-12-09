@@ -78,6 +78,20 @@ func _run() -> void:
 	_check(not Knife.knife_showing(rifle, true), "Rifle players must not see the knife")
 	_check(not Knife.knife_showing(one_v_one, true), "1v1 players must keep the rifle")
 
+	# Swings wait for the draw time, move the knife, and then return it to rest.
+	var blade_hand = Knife.new()
+	blade_hand._process(0.0)
+	_check(not blade_hand.swing(), "Knife must not swing during the draw time")
+	blade_hand._process(0.4)
+	_check(blade_hand.swing(), "Knife must swing after the draw time")
+	_check(not blade_hand.swing(), "Knife must not swing again mid-swing")
+	blade_hand._process(0.3)
+	_check(blade_hand.position.distance_to(Knife.REST_POSITION) > 0.1, "Knife must move during a swing")
+	blade_hand._process(0.4)
+	_check(blade_hand.position.is_equal_approx(Knife.REST_POSITION), "Knife must return to rest")
+	_check(blade_hand.swing(), "Knife must swing again after the cooldown")
+	blade_hand.free()
+
 	if errors.is_empty():
 		print("FIRETEAM_KNIFE_SMOKE PASS")
 		quit(0)

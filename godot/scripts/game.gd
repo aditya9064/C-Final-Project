@@ -429,6 +429,8 @@ func _physics_process(delta: float) -> void:
 			session.set_input(move.x, move.y, yaw, aim_pitch, firing, reload_pending, grenade_pending, crouch, jump_pending, sprinting, switch_pending)
 		else:
 			session.set_input(move.x, move.y, yaw, aim_pitch, firing, reload_pending, grenade_pending, crouch, jump_pending, sprinting)
+		if firing and player_visuals.knife_viewmodel.visible:
+			player_visuals.knife_viewmodel.swing()
 	fire_pending = false
 	reload_pending = false
 	grenade_pending = false

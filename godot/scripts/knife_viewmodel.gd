@@ -4,10 +4,20 @@ extends Node3D
 
 const REST_POSITION := Vector3(0.24, -0.22, -0.42)
 const REST_ROTATION := Vector3(deg_to_rad(-12.0), deg_to_rad(8.0), deg_to_rad(-20.0))
+# These match Knife::kSwingCooldown and Player::kSwitchSeconds in the C++ code,
+# so the animation plays when the server really lets the player attack.
+const SWING_SECONDS := 0.6
+const DRAW_SECONDS := 0.35
+# How far the knife moves and turns at the middle of a swing.
+const SWING_REACH := Vector3(-0.12, 0.04, -0.18)
+const SWING_TURN := Vector3(deg_to_rad(-35.0), deg_to_rad(25.0), 0.0)
 
 var blade: MeshInstance3D
 var guard: MeshInstance3D
 var handle: MeshInstance3D
+var swing_left := 0.0
+var draw_left := 0.0
+var was_visible := false
 
 
 func _init() -> void:
@@ -17,6 +27,30 @@ func _init() -> void:
 	handle = _make_part(Vector3(0.026, 0.026, 0.11), Vector3(0, 0, 0.04), Color(0.16, 0.11, 0.07), 0.0)
 	position = REST_POSITION
 	rotation = REST_ROTATION
+
+
+# Starts a swing. Returns false if the knife is still busy.
+func swing() -> bool:
+	if not visible or swing_left > 0.0 or draw_left > 0.0:
+		return false
+	swing_left = SWING_SECONDS
+	return true
+
+
+func _process(delta: float) -> void:
+	# Each time the knife comes out it needs the draw time before it can swing.
+	if visible and not was_visible:
+		draw_left = DRAW_SECONDS
+	was_visible = visible
+	if not visible:
+		swing_left = 0.0
+	draw_left = maxf(draw_left - delta, 0.0)
+	swing_left = maxf(swing_left - delta, 0.0)
+	# progress goes 0 -> 1 over the swing; sin() pushes the knife out and back.
+	var progress := 1.0 - swing_left / SWING_SECONDS
+	var push := sin(progress * PI) if swing_left > 0.0 else 0.0
+	position = REST_POSITION + SWING_REACH * push
+	rotation = REST_ROTATION + SWING_TURN * push
 
 
 # True when the local player is alive and holding the knife.
