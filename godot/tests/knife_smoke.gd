@@ -48,6 +48,20 @@ func _run() -> void:
 			"Knife attack must use knife damage and reach")
 	_check(session.get_state().players[0].ammo == 30, "Knife attacks must not use rifle ammo")
 
+	# The HUD shows the knife instead of the ammo count, and goes back after a switch.
+	var hud: CanvasLayer = load("res://scripts/hud.gd").new()
+	root.add_child(hud)
+	hud.update_state(session.get_state(), true)
+	_check(hud.ammo_label.text == "KNIFE", "HUD must say KNIFE while the knife is out")
+	session.set_input(0, 0, 0, 0, false, false, false, false, false, false, true)
+	await _wait(1)
+	session.set_input(0, 0, 0, 0, false, false, false)
+	await _wait(2)
+	hud.update_state(session.get_state(), true)
+	_check(hud.ammo_label.text == "30 / 30", "HUD must show rifle ammo after switching back")
+	_check(hud.weapon_label.text == "CARBINE   /   AUTO", "HUD must name the rifle after switching back")
+	hud.queue_free()
+
 	session.stop_game()
 	session.queue_free()
 

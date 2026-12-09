@@ -23,6 +23,7 @@ var respawn_countdown: Label
 var respawn_notice_time := 0.0
 var crosshair: Control
 var ammo_label: Label
+var weapon_label: Label
 var damage_indicator: Label
 var hit_indicator: Label
 var shield_sound := AudioStreamPlayer.new()
@@ -302,7 +303,8 @@ func _build_ammo(root: Control) -> void:
 	panel.add_theme_stylebox_override("panel",_panel())
 	var col := VBoxContainer.new()
 	panel.add_child(col)
-	col.add_child(_label("CARBINE   /   AUTO",11,MatchStyle.ACCENT))
+	weapon_label = _label("CARBINE   /   AUTO",11,MatchStyle.ACCENT)
+	col.add_child(weapon_label)
 	ammo_label = _label("",24,MatchStyle.PAPER)
 	col.add_child(ammo_label)
 
@@ -382,6 +384,12 @@ func update_state(state: Dictionary, controls_active: bool) -> void:
 	shield_bar.value = player.shield
 	shield_label.text = str(player.shield)
 	ammo_label.text = "RELOADING" if player.reloading else "%d / %d" % [player.ammo, player.max_ammo]
+	# The knife has no ammo, so show its name instead of the rifle's count.
+	if player.get("knife_out", false):
+		weapon_label.text = "MELEE   /   K TO SWAP"
+		ammo_label.text = "KNIFE"
+	else:
+		weapon_label.text = "CARBINE   /   AUTO"
 	map.show_squad(state)
 	score_mode.text = "TEAM DEATHMATCH   /   FIRST TO 75" if state.get("team_mode",false) else "COURTYARD   /   DUEL"
 	phase_label.text = PHASE_NAMES[state.phase]
