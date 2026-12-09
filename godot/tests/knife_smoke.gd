@@ -90,6 +90,11 @@ func _run() -> void:
 	blade_hand._process(0.4)
 	_check(blade_hand.position.is_equal_approx(Knife.REST_POSITION), "Knife must return to rest")
 	_check(blade_hand.swing(), "Knife must swing again after the cooldown")
+	var held = Knife.make_held_knife()
+	_check(held.find_children("*", "MeshInstance3D", false, false).size() == 3, "Held knife must have three parts")
+	_check(held.basis.y.is_equal_approx(Vector3(-1.4, 0, 0)) and held.basis.z.is_equal_approx(Vector3(0, -1.4, 0)),
+		"Held knife blade must point forward along the rifle")
+	held.free()
 	var whoosh: AudioStreamWAV = blade_hand.swing_sound.stream
 	_check(whoosh != null and whoosh.get_length() > 0.1, "Knife must have a swing sound")
 	blade_hand.free()

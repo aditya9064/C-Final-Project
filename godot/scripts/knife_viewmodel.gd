@@ -23,9 +23,10 @@ var swing_sound := AudioStreamPlayer.new()
 
 func _init() -> void:
 	name = "KnifeViewmodel"
-	blade = _make_part(Vector3(0.018, 0.006, 0.20), Vector3(0, 0, -0.13), Color(0.78, 0.8, 0.82), 0.9)
-	guard = _make_part(Vector3(0.06, 0.016, 0.016), Vector3(0, 0, -0.025), Color(0.2, 0.2, 0.22), 0.6)
-	handle = _make_part(Vector3(0.026, 0.026, 0.11), Vector3(0, 0, 0.04), Color(0.16, 0.11, 0.07), 0.0)
+	var parts := build_parts(self, false)
+	blade = parts[0]
+	guard = parts[1]
+	handle = parts[2]
 	position = REST_POSITION
 	rotation = REST_ROTATION
 	swing_sound.stream = make_whoosh()
@@ -90,9 +91,36 @@ static func knife_showing(state: Dictionary, alive: bool) -> bool:
 	return player.get("knife_out", false)
 
 
+# Adds the blade, guard and handle to parent. The blade points along -Z.
+# The first-person knife turns shadows off; knives other players hold keep them.
+static func build_parts(parent: Node3D, shadows: bool) -> Array[MeshInstance3D]:
+	var parts: Array[MeshInstance3D] = []
+	parts.append(_make_part(parent, Vector3(0.018, 0.006, 0.20), Vector3(0, 0, -0.13), Color(0.78, 0.8, 0.82), 0.9))
+	parts.append(_make_part(parent, Vector3(0.06, 0.016, 0.016), Vector3(0, 0, -0.025), Color(0.2, 0.2, 0.22), 0.6))
+	parts.append(_make_part(parent, Vector3(0.026, 0.026, 0.11), Vector3(0, 0, 0.04), Color(0.16, 0.11, 0.07), 0.0))
+	if not shadows:
+		for part in parts:
+			part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return parts
+
+
+# A knife for another player's hand. It goes on the same hand bone as their
+# rifle. In that bone's space +Y points forward along the rifle and +Z is the
+# rifle's "up", so the blade points to +Y with its sharp edge facing down.
+static func make_held_knife() -> Node3D:
+	var knife := Node3D.new()
+	knife.name = "HeldKnife"
+	build_parts(knife, true)
+	knife.basis = Basis(Vector3(0, 0, 1), Vector3(-1, 0, 0), Vector3(0, -1, 0))
+	# Slightly bigger than real life so it can be seen from across the yard.
+	knife.scale = Vector3.ONE * 1.4
+	knife.position = Vector3(0, 0.05, 0)
+	return knife
+
+
 # Makes one box of the knife. size is the box size in metres and
 # offset is where it sits along the knife.
-func _make_part(size: Vector3, offset: Vector3, color: Color, shine: float) -> MeshInstance3D:
+static func _make_part(parent: Node3D, size: Vector3, offset: Vector3, color: Color, shine: float) -> MeshInstance3D:
 	var box := BoxMesh.new()
 	box.size = size
 	var paint := StandardMaterial3D.new()
@@ -103,7 +131,5 @@ func _make_part(size: Vector3, offset: Vector3, color: Color, shine: float) -> M
 	var part := MeshInstance3D.new()
 	part.mesh = box
 	part.position = offset
-	# The knife is drawn on top of the camera, so it should not cast shadows on the world.
-	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(part)
+	parent.add_child(part)
 	return part

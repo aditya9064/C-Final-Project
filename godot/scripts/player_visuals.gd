@@ -46,6 +46,8 @@ var soldier_scales: Array[Vector3] = []
 var visual_scale_targets: Array[Vector3] = []
 var viewmodel: Node3D
 var knife_viewmodel: Node3D
+var soldier_rifles: Array[Node3D] = []
+var soldier_knives: Array[Node3D] = []
 const KnifeViewmodel := preload("res://scripts/knife_viewmodel.gd")
 var animation_player: AnimationPlayer
 var pose_clocks: Array[float] = []
@@ -143,6 +145,13 @@ func setup(session: Node3D, camera: Camera3D) -> bool:
 			ally.position.y = 2.08
 		soldier.top_level = true
 		soldiers.append(soldier)
+		# Give every soldier a hidden knife in the same hand as their rifle.
+		var hand := soldier.find_child("RifleAttachment", true, false) as Node3D
+		var held_knife := KnifeViewmodel.make_held_knife()
+		held_knife.hide()
+		hand.add_child(held_knife)
+		soldier_rifles.append(hand.get_child(0) as Node3D)
+		soldier_knives.append(held_knife)
 		motion_remaining.append(0.0)
 		visual_targets.append(Vector3.ZERO)
 		visual_yaws.append(0.0)
@@ -234,6 +243,10 @@ func _update_soldiers(state: Dictionary, delta: float) -> void:
 
 		death_time[index] = 0.0
 		soldiers[index].visible = player.id != state.local_player_id
+		# Show whichever weapon this player is holding right now.
+		var holding_knife: bool = player.get("knife_out", false)
+		soldier_knives[index].visible = holding_knife
+		soldier_rifles[index].visible = not holding_knife
 		var space := bodies[index].get_parent() as Node3D
 		var target: Vector3 = space.to_global(player.position)
 		var yaw: float = -player.yaw + space.global_rotation.y
