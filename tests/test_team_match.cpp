@@ -403,3 +403,31 @@ TEST_CASE("A player can switch to the knife and attack with knife damage and rea
   CHECK(lastDamage == 55);
   CHECK(lastRange == doctest::Approx(2.5f));
 }
+
+TEST_CASE("A player who dies holding the knife respawns with the rifle") {
+  TeamMatch match{10};
+  match.start(10);
+  PlayerInput input;
+  input.switchPressed = true;
+  match.submitHumanInput(10, input);
+  match.step(0.1f);
+  REQUIRE(match.player(0)->knifeOut());
+
+  match.applyDamage(10, 0, 200);
+  REQUIRE_FALSE(match.player(0)->isAlive());
+  match.step(TeamMatch::kRespawnSeconds + 0.1f);
+  REQUIRE(match.player(0)->isAlive());
+  CHECK_FALSE(match.player(0)->knifeOut());
+}
+
+TEST_CASE("Bots always fight with the rifle") {
+  TeamMatch match{10};
+  match.start(10);
+  for (int tick = 0; tick < 200; ++tick) {
+    match.updateBots(0.05f, [](std::size_t, std::size_t) { return true; });
+    match.step(0.05f);
+  }
+  for (std::size_t slot = 1; slot < fireteam::TeamLobby::kSlotCount; ++slot) {
+    CHECK_FALSE(match.player(slot)->knifeOut());
+  }
+}
