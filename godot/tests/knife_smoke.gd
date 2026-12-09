@@ -64,7 +64,7 @@ func _run() -> void:
 
 	# The first-person knife model builds from its three parts.
 	var knife = load("res://scripts/knife_viewmodel.gd").new()
-	_check(knife.get_child_count() == 3, "Knife model must have a blade, guard and handle")
+	_check(knife.find_children("*", "MeshInstance3D", false, false).size() == 3, "Knife model must have a blade, guard and handle")
 	_check(knife.blade.mesh is BoxMesh, "Knife blade must have a mesh")
 	knife.free()
 
@@ -90,6 +90,8 @@ func _run() -> void:
 	blade_hand._process(0.4)
 	_check(blade_hand.position.is_equal_approx(Knife.REST_POSITION), "Knife must return to rest")
 	_check(blade_hand.swing(), "Knife must swing again after the cooldown")
+	var whoosh: AudioStreamWAV = blade_hand.swing_sound.stream
+	_check(whoosh != null and whoosh.get_length() > 0.1, "Knife must have a swing sound")
 	blade_hand.free()
 
 	if errors.is_empty():

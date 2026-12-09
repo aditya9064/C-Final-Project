@@ -18,6 +18,7 @@ var handle: MeshInstance3D
 var swing_left := 0.0
 var draw_left := 0.0
 var was_visible := false
+var swing_sound := AudioStreamPlayer.new()
 
 
 func _init() -> void:
@@ -27,6 +28,9 @@ func _init() -> void:
 	handle = _make_part(Vector3(0.026, 0.026, 0.11), Vector3(0, 0, 0.04), Color(0.16, 0.11, 0.07), 0.0)
 	position = REST_POSITION
 	rotation = REST_ROTATION
+	swing_sound.stream = make_whoosh()
+	swing_sound.volume_db = -10
+	add_child(swing_sound)
 
 
 # Starts a swing. Returns false if the knife is still busy.
@@ -34,7 +38,31 @@ func swing() -> bool:
 	if not visible or swing_left > 0.0 or draw_left > 0.0:
 		return false
 	swing_left = SWING_SECONDS
+	if swing_sound.is_inside_tree():
+		swing_sound.play()
 	return true
+
+
+# Builds a short "whoosh": random noise, smoothed so it sounds soft,
+# getting louder and then quieter again.
+static func make_whoosh() -> AudioStreamWAV:
+	var rate := 22050
+	var count := int(rate * 0.22)
+	var noise := RandomNumberGenerator.new()
+	noise.seed = 7
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var smooth := 0.0
+	for i in range(count):
+		smooth = smooth * 0.82 + noise.randf_range(-1.0, 1.0) * 0.18
+		var loudness := sin(PI * float(i) / count)
+		var sample := int(clampf(smooth * loudness * 2.5, -1.0, 1.0) * 32767.0)
+		data.encode_s16(i * 2, sample)
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.data = data
+	return wav
 
 
 func _process(delta: float) -> void:

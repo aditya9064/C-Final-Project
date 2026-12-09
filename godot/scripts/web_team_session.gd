@@ -160,7 +160,12 @@ func set_input(x: float, z: float, yaw: float, pitch: float, fire: bool,
 	sequence += 1
 	if not _send({"type":"input", "seq":sequence, "input":input}):
 		return false
-	if prediction.body != null and seat > 0 and prediction.apply(sequence, input, state.players[seat-1]):
+	var predicted := input
+	if seat > 0 and state.players[seat-1].knife_out:
+		# A knife swing is not a gunshot, so do not predict a rifle shot for it.
+		predicted = input.duplicate()
+		predicted[4] = false
+	if prediction.body != null and seat > 0 and prediction.apply(sequence, predicted, state.players[seat-1]):
 		var pose: Dictionary = state.players[seat-1].duplicate()
 		pose.position = prediction.body.position
 		pose.yaw = yaw
