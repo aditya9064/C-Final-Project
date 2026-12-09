@@ -23,17 +23,21 @@ Weapon::Weapon(int damage, float range, float cooldownSeconds, int magazineSize,
 }
 
 bool Weapon::fire() {
-  if (ammo_ == 0 || cooldownRemaining_ > 0.0f || reloading()) {
+  const bool empty = usesAmmo() && ammo_ == 0;
+  if (empty || cooldownRemaining_ > 0.0f || reloading()) {
     return false;
   }
-  --ammo_;
+  if (usesAmmo()) {
+    --ammo_;
+  }
   ++shotsFired_;
   cooldownRemaining_ = cooldownSeconds_;
   return true;
 }
 
 bool Weapon::reload() {
-  if (ammo_ == magazineSize_ || reloading()) {
+  // A weapon without ammo has nothing to reload.
+  if (!usesAmmo() || ammo_ == magazineSize_ || reloading()) {
     return false;
   }
   reloadRemaining_ = reloadSeconds_;

@@ -21,6 +21,10 @@ class Weapon {
   bool reloading() const { return reloadRemaining_ > 0.0f; }
   std::uint32_t shotsFired() const { return shotsFired_; }
 
+  // Most weapons use ammo. A melee weapon (like the knife) overrides this to
+  // return false, so firing never empties it and it never needs a reload.
+  virtual bool usesAmmo() const { return true; }
+
  protected:
   Weapon(int damage, float range, float cooldownSeconds, int magazineSize,
          float reloadSeconds);
